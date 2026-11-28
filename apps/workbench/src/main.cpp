@@ -1,7 +1,7 @@
-#include "mycopernicus/ui/mission.hpp"
-#include "mycopernicus/astro/astro.hpp"
-#include "mycopernicus/solvers/lambert.hpp"
-#include "mycopernicus/solvers/porkchop.hpp"
+#include "apogee/ui/mission.hpp"
+#include "apogee/astro/astro.hpp"
+#include "apogee/solvers/lambert.hpp"
+#include "apogee/solvers/porkchop.hpp"
 
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
@@ -25,9 +25,9 @@
 #include <vector>
 
 namespace {
-using namespace mycopernicus::ui;
-namespace astro = mycopernicus::astro;
-namespace sol = mycopernicus::solvers;
+using namespace apogee::ui;
+namespace astro = apogee::astro;
+namespace sol = apogee::solvers;
 
 struct ViewCamera { float yaw=0.8f,pitch=0.42f,distance=3.4f; Eigen::Vector3f target=Eigen::Vector3f::Zero(); bool rotatingFrame=false; };
 struct RenderState { GLuint vao=0,vbo=0,program=0; GLint uMvp=-1,uColor=-1; bool ok=false; };
@@ -42,7 +42,7 @@ struct PorkchopState {
     int selDep=-1, selArr=-1;
 };
 struct AppState {
-    mycopernicus::ui::Mission mission;
+    apogee::ui::Mission mission;
     std::optional<std::filesystem::path> filePath;
     bool dirty=false; std::string status="Ready. No demo simulation loaded."; bool statusError=false;
     int selectedSegment=-1; bool requestOpen=false, requestSaveAs=false, requestNew=false;
@@ -134,7 +134,7 @@ void buildScene(AppState& app){
 void startRun(AppState& app){
     if(app.run.running.load()) return;
     app.run.error.clear(); app.run.result.reset(); app.run.running.store(true);
-    mycopernicus::ui::Mission mc = app.mission;
+    apogee::ui::Mission mc = app.mission;
     app.run.future = std::async(std::launch::async,[mc]() mutable { return executeMission(mc); });
     app.status="Running mission asynchronously..."; app.statusError=false; app.console.push_back(app.status);
 }
@@ -218,13 +218,13 @@ void handleShortcuts(AppState& app, GLFWwindow* window){
 
 void handleDialogs(AppState& app){
     if(app.requestNew){ ImGui::OpenPopup("New Mission"); app.requestNew=false; }
-    if(app.requestOpen){ ImGui::OpenPopup("Open Mission"); app.requestOpen=false; std::snprintf(app.pathBuf,sizeof(app.pathBuf),"C:\\\\Users\\\\comp\\\\CODE\\\\MyCopernicus\\\\mission.json"); }
-    if(app.requestSaveAs){ ImGui::OpenPopup("Save Mission As"); app.requestSaveAs=false; std::snprintf(app.pathBuf,sizeof(app.pathBuf),"C:\\\\Users\\\\comp\\\\CODE\\\\MyCopernicus\\\\mission.json"); }
-    if(ImGui::BeginPopupModal("New Mission",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){ ImGui::Text("Discard current mission?"); if(ImGui::Button("Yes")){ app.mission=mycopernicus::ui::Mission{}; app.filePath.reset(); app.dirty=false; app.run.result.reset(); app.selectedSegment=-1; app.console.push_back("New mission."); ImGui::CloseCurrentPopup(); } ImGui::SameLine(); if(ImGui::Button("No")) ImGui::CloseCurrentPopup(); ImGui::EndPopup(); }
+    if(app.requestOpen){ ImGui::OpenPopup("Open Mission"); app.requestOpen=false; std::snprintf(app.pathBuf,sizeof(app.pathBuf),"C:\\\\Users\\\\comp\\\\CODE\\\\Apogee Workbench\\\\mission.json"); }
+    if(app.requestSaveAs){ ImGui::OpenPopup("Save Mission As"); app.requestSaveAs=false; std::snprintf(app.pathBuf,sizeof(app.pathBuf),"C:\\\\Users\\\\comp\\\\CODE\\\\Apogee Workbench\\\\mission.json"); }
+    if(ImGui::BeginPopupModal("New Mission",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){ ImGui::Text("Discard current mission?"); if(ImGui::Button("Yes")){ app.mission=apogee::ui::Mission{}; app.filePath.reset(); app.dirty=false; app.run.result.reset(); app.selectedSegment=-1; app.console.push_back("New mission."); ImGui::CloseCurrentPopup(); } ImGui::SameLine(); if(ImGui::Button("No")) ImGui::CloseCurrentPopup(); ImGui::EndPopup(); }
     if(ImGui::BeginPopupModal("Open Mission",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){ ImGui::InputText("Path",app.pathBuf,sizeof(app.pathBuf)); if(!app.fileDialogError.empty()) ImGui::TextColored(ImVec4(1,0.4f,0.4f,1),"%s",app.fileDialogError.c_str()); if(ImGui::Button("Open")){ try{ app.mission=loadMissionJson(app.pathBuf); app.filePath=app.pathBuf; app.dirty=false; app.run.result.reset(); app.selectedSegment=-1; app.fileDialogError.clear(); app.status="Opened mission."; app.console.push_back(app.status); ImGui::CloseCurrentPopup(); }catch(const std::exception& e){ app.fileDialogError=e.what(); } } ImGui::SameLine(); if(ImGui::Button("Cancel")){ app.fileDialogError.clear(); ImGui::CloseCurrentPopup(); } ImGui::EndPopup(); }
     if(ImGui::BeginPopupModal("Save Mission As",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){ ImGui::InputText("Path",app.pathBuf,sizeof(app.pathBuf)); if(!app.fileDialogError.empty()) ImGui::TextColored(ImVec4(1,0.4f,0.4f,1),"%s",app.fileDialogError.c_str()); if(ImGui::Button("Save")){ try{ saveMissionJson(app.mission,app.pathBuf); app.filePath=app.pathBuf; app.dirty=false; app.status="Saved."; app.fileDialogError.clear(); app.console.push_back(app.status); ImGui::CloseCurrentPopup(); }catch(const std::exception& e){ app.fileDialogError=e.what(); } } ImGui::SameLine(); if(ImGui::Button("Cancel")){ app.fileDialogError.clear(); ImGui::CloseCurrentPopup(); } ImGui::EndPopup(); }
     if(app.showAbout) ImGui::OpenPopup("About");
-    if(ImGui::BeginPopupModal("About",&app.showAbout,ImGuiWindowFlags_AlwaysAutoResize)){ ImGui::Text("MyCopernicus Workbench"); ImGui::TextWrapped("Native C++20 / OpenGL 4.5 / ImGui+ImPlot trajectory workbench."); ImGui::TextWrapped("SI internal units: m, kg, s, rad, N."); ImGui::EndPopup(); }
+    if(ImGui::BeginPopupModal("About",&app.showAbout,ImGuiWindowFlags_AlwaysAutoResize)){ ImGui::Text("Apogee Workbench"); ImGui::Separator(); ImGui::TextWrapped("An independent open-source C++20 trajectory design and 3D orbital mechanics workbench inspired by NASA's Copernicus architecture. Not affiliated with or endorsed by NASA."); ImGui::Spacing(); ImGui::TextDisabled("Strict SI internal units, JSON mission persistence, async execution."); if(ImGui::Button("Close")) ImGui::CloseCurrentPopup(); ImGui::EndPopup(); }
 }
 
 void drawTopBar(AppState& app, GLFWwindow* window){
@@ -482,7 +482,7 @@ int main(int,char**){
     if(!glfwInit()) return 1;
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,4); glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,5);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    GLFWwindow* window = glfwCreateWindow(1700, 980, "MyCopernicus Workbench", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(1700, 980, "Apogee Workbench Workbench", nullptr, nullptr);
     if(!window){ glfwTerminate(); return 1; }
     glfwMakeContextCurrent(window); glfwSwapInterval(1);
     if(!gladLoadGL((GLADloadfunc)glfwGetProcAddress)){ std::fprintf(stderr,"GLAD init failed\n"); return 1; }

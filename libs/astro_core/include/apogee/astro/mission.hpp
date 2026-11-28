@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 MyCopernicus Contributors
+// Copyright 2026 Apogee Workbench Contributors
 // Licensed under the Apache License, Version 2.0.
 // See LICENSE in the repository root for full license text.
 #pragma once
 
-#include "mycopernicus/astro/dynamics.hpp"
-#include "mycopernicus/astro/integrator.hpp"
-#include "mycopernicus/astro/state.hpp"
+#include "apogee/astro/dynamics.hpp"
+#include "apogee/astro/integrator.hpp"
+#include "apogee/astro/state.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -17,7 +17,7 @@
 #include <variant>
 #include <vector>
 
-namespace mycopernicus::astro {
+namespace apogee::astro {
 
 struct InitialStateSegment final { CartesianState state; };
 struct PropagationSegment final {
@@ -122,5 +122,5 @@ struct Mission final {
 void save_mission_atomic(const Mission& mission, const std::filesystem::path& path);
 [[nodiscard]] Mission load_mission(const std::filesystem::path& path);
 
-} // namespace mycopernicus::astro
+} // namespace apogee::astro
 

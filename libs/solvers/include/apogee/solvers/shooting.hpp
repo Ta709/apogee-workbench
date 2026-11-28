@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 MyCopernicus Contributors
+// Copyright 2026 Apogee Workbench Contributors
 // Licensed under the Apache License, Version 2.0.
 // See LICENSE in the repository root for full license text.
 #pragma once
 
-#include <mycopernicus/astro/state.hpp>
-#include <mycopernicus/solvers/differential_corrector.hpp>
+#include <apogee/astro/state.hpp>
+#include <apogee/solvers/differential_corrector.hpp>
 
 #include <array>
 #include <functional>
@@ -15,10 +15,10 @@
 #include <string>
 #include <vector>
 
-namespace mycopernicus::solvers {
+namespace apogee::solvers {
 
 struct TerminalStateEvaluation {
-    std::optional<mycopernicus::astro::CartesianState> terminal_state;
+    std::optional<apogee::astro::CartesianState> terminal_state;
     std::string diagnostic;
 };
 
@@ -30,7 +30,7 @@ using TerminalStateEvaluator =
     std::function<TerminalStateEvaluation(std::span<const double>)>;
 
 struct ShootingTarget {
-    mycopernicus::astro::CartesianState terminal_state;
+    apogee::astro::CartesianState terminal_state;
     std::array<bool, 3> constrain_position{true, true, true};
     std::array<bool, 3> constrain_velocity{false, false, false};
 };
@@ -49,7 +49,7 @@ struct ShootingProblem {
 
 struct ShootingResult {
     DifferentialCorrectorResult correction;
-    std::optional<mycopernicus::astro::CartesianState> achieved_terminal_state;
+    std::optional<apogee::astro::CartesianState> achieved_terminal_state;
     std::string diagnostic;
 
     [[nodiscard]] bool converged() const noexcept { return correction.converged(); }
@@ -62,5 +62,5 @@ struct ShootingResult {
     const ShootingProblem& problem,
     std::stop_token stop_token = {});
 
-} // namespace mycopernicus::solvers
+} // namespace apogee::solvers
 

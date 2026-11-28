@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 MyCopernicus Contributors
+// Copyright 2026 Apogee Workbench Contributors
 // Licensed under the Apache License, Version 2.0.
 // See LICENSE in the repository root for full license text.
 #pragma once
@@ -9,7 +9,7 @@
 #include <cstddef>
 #include <string>
 
-namespace mycopernicus::solvers {
+namespace apogee::solvers {
 
 enum class TransferDirection {
     prograde,
@@ -58,5 +58,5 @@ struct LambertResult {
     double gravitational_parameter_m3_s2,
     const LambertOptions& options = {});
 
-} // namespace mycopernicus::solvers
+} // namespace apogee::solvers
 

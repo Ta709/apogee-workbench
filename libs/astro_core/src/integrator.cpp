@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 MyCopernicus Contributors
+// Copyright 2026 Apogee Workbench Contributors
 // Licensed under the Apache License, Version 2.0.
 // See LICENSE in the repository root for full license text.
-#include "mycopernicus/astro/integrator.hpp"
+#include "apogee/astro/integrator.hpp"
 
 #include <algorithm>
 #include <array>
@@ -12,7 +12,7 @@
 #include <optional>
 #include <stdexcept>
 
-namespace mycopernicus::astro {
+namespace apogee::astro {
 namespace {
 using Derivative = std::function<IntegratedState(double, const IntegratedState&)>;
 struct StepResult final {
@@ -296,5 +296,5 @@ PropagationResult propagate_prince_dormand78(const CartesianState& initial_state
                               IntegratorMethod::PrinceDormand78, stepper, 1.0 / 8.0, 1.0 / 7.0);
 }
 
-} // namespace mycopernicus::astro
+} // namespace apogee::astro
 

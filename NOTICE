@@ -1,11 +1,11 @@
-MyCopernicus
-Copyright 2026 MyCopernicus Contributors
+Apogee Workbench
+Copyright 2026 Apogee Workbench Contributors
 
-This product includes software developed for the MyCopernicus project.
+This product includes software developed for the Apogee Workbench project.
 
 NASA GMAT attribution
 ---------------------
-Portions of MyCopernicus were informed by or adapted from numerical
+Portions of Apogee Workbench were informed by or adapted from numerical
 reference material in NASA's General Mission Analysis Tool (GMAT),
 Apache License 2.0.
 
@@ -16,12 +16,12 @@ A copy of the GMAT Apache License 2.0 text is included in
 LICENSES/GMAT-APACHE-2.0.txt.
 
 Specific GMAT-derived/adapted references are documented in source-file
-headers and in THIRD_PARTY_NOTICES.md. MyCopernicus is an independent
+headers and in THIRD_PARTY_NOTICES.md. Apogee Workbench is an independent
 project and is not affiliated with, endorsed by, or sponsored by NASA.
 
 NASA/Copernicus disclaimer
 --------------------------
-MyCopernicus is inspired by NASA Copernicus mission-design architecture
+Apogee Workbench is inspired by NASA Copernicus mission-design architecture
 concepts at a high level. It does not include NASA Copernicus source
 code, binaries, IDECK files, or restricted/proprietary NASA materials.
 NASA and Copernicus names are used only for descriptive, nominative

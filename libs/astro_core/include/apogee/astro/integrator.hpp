@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 MyCopernicus Contributors
+// Copyright 2026 Apogee Workbench Contributors
 // Licensed under the Apache License, Version 2.0.
 // See LICENSE in the repository root for full license text.
 #pragma once
 
-#include "mycopernicus/astro/dynamics.hpp"
+#include "apogee/astro/dynamics.hpp"
 
 #include <functional>
 #include <string>
 #include <vector>
 
-namespace mycopernicus::astro {
+namespace apogee::astro {
 
 enum class EventDirection { Any, Rising, Falling };
 enum class IntegratorMethod { DormandPrince54, PrinceDormand78 };
@@ -76,5 +76,5 @@ public:
     const IntegratorSettings& settings = {},
     const std::vector<PropagationEvent>& events = {});
 
-} // namespace mycopernicus::astro
+} // namespace apogee::astro
 

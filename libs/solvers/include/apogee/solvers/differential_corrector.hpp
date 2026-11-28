@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 MyCopernicus Contributors
+// Copyright 2026 Apogee Workbench Contributors
 // Licensed under the Apache License, Version 2.0.
 // See LICENSE in the repository root for full license text.
 #pragma once
@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-namespace mycopernicus::solvers {
+namespace apogee::solvers {
 
 enum class LinearSolveMethod {
     automatic,
@@ -97,5 +97,5 @@ struct DifferentialCorrectorResult {
     const DifferentialCorrectorOptions& options,
     std::stop_token stop_token = {});
 
-} // namespace mycopernicus::solvers
+} // namespace apogee::solvers
 

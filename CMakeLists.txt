@@ -1,9 +1,9 @@
 cmake_minimum_required(VERSION 3.25)
-project(MyCopernicus VERSION 0.1.0 LANGUAGES C CXX)
+project(ApogeeWorkbench VERSION 0.1.0 LANGUAGES C CXX)
 
-option(MYCOPERNICUS_BUILD_WORKBENCH "Build the native OpenGL/ImGui application" ON)
-option(MYCOPERNICUS_BUILD_TESTS "Build backend verification tests" ON)
-option(MYCOPERNICUS_WARNINGS_AS_ERRORS "Treat project warnings as errors" OFF)
+option(APOGEE_BUILD_WORKBENCH "Build the native OpenGL/ImGui application" ON)
+option(APOGEE_BUILD_TESTS "Build backend verification tests" ON)
+option(APOGEE_WARNINGS_AS_ERRORS "Treat project warnings as errors" OFF)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -37,9 +37,9 @@ endif()
 
 find_package(glfw3 QUIET CONFIG NO_CMAKE_PACKAGE_REGISTRY)
 if(TARGET glfw)
-    set(MYCOPERNICUS_GLFW_TARGET glfw)
+    set(APOGEE_GLFW_TARGET glfw)
 elseif(TARGET glfw3::glfw)
-    set(MYCOPERNICUS_GLFW_TARGET glfw3::glfw)
+    set(APOGEE_GLFW_TARGET glfw3::glfw)
 else()
     FetchContent_Declare(glfw
         GIT_REPOSITORY https://github.com/glfw/glfw.git
@@ -49,7 +49,7 @@ else()
     set(GLFW_BUILD_TESTS OFF CACHE BOOL "Disable GLFW tests" FORCE)
     set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "Disable GLFW examples" FORCE)
     FetchContent_MakeAvailable(glfw)
-    set(MYCOPERNICUS_GLFW_TARGET glfw)
+    set(APOGEE_GLFW_TARGET glfw)
 endif()
 
 FetchContent_Declare(glad
@@ -59,9 +59,9 @@ FetchContent_Declare(glad
 FetchContent_MakeAvailable(glad)
 # GLAD v2 keeps its CMake entry point under cmake/ rather than the repository root.
 add_subdirectory(${glad_SOURCE_DIR}/cmake ${glad_BINARY_DIR}/cmake)
-glad_add_library(mycopernicus_glad REPRODUCIBLE API gl:core=4.5)
+glad_add_library(apogee_glad REPRODUCIBLE API gl:core=4.5)
 
-if(MYCOPERNICUS_BUILD_WORKBENCH)
+if(APOGEE_BUILD_WORKBENCH)
     find_package(OpenGL REQUIRED)
 
     # Pin the upstream docking branch snapshot used for the native dockspace UI.
@@ -71,40 +71,40 @@ if(MYCOPERNICUS_BUILD_WORKBENCH)
         GIT_SHALLOW FALSE)
     FetchContent_MakeAvailable(imgui)
 
-    add_library(mycopernicus_imgui STATIC
+    add_library(apogee_imgui STATIC
         ${imgui_SOURCE_DIR}/imgui.cpp
         ${imgui_SOURCE_DIR}/imgui_draw.cpp
         ${imgui_SOURCE_DIR}/imgui_tables.cpp
         ${imgui_SOURCE_DIR}/imgui_widgets.cpp
         ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
         ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)
-    target_include_directories(mycopernicus_imgui PUBLIC
+    target_include_directories(apogee_imgui PUBLIC
         ${imgui_SOURCE_DIR}
         ${imgui_SOURCE_DIR}/backends)
-    target_link_libraries(mycopernicus_imgui PUBLIC ${MYCOPERNICUS_GLFW_TARGET} OpenGL::GL)
+    target_link_libraries(apogee_imgui PUBLIC ${APOGEE_GLFW_TARGET} OpenGL::GL)
 
     FetchContent_Declare(implot
         GIT_REPOSITORY https://github.com/epezent/implot.git
         GIT_TAG v1.1
         GIT_SHALLOW TRUE)
     FetchContent_MakeAvailable(implot)
-    add_library(mycopernicus_implot STATIC
+    add_library(apogee_implot STATIC
         ${implot_SOURCE_DIR}/implot.cpp
         ${implot_SOURCE_DIR}/implot_items.cpp)
-    target_include_directories(mycopernicus_implot PUBLIC ${implot_SOURCE_DIR})
-    target_link_libraries(mycopernicus_implot PUBLIC mycopernicus_imgui)
+    target_include_directories(apogee_implot PUBLIC ${implot_SOURCE_DIR})
+    target_link_libraries(apogee_implot PUBLIC apogee_imgui)
 endif()
 
 # Apply strict warnings to first-party code only; upstream dependency sources keep
 # their own warning policy so a clean project build is not buried in vendored noise.
 if(MSVC)
     add_compile_options(/W4 /permissive- /Zc:__cplusplus)
-    if(MYCOPERNICUS_WARNINGS_AS_ERRORS)
+    if(APOGEE_WARNINGS_AS_ERRORS)
         add_compile_options(/WX)
     endif()
 else()
     add_compile_options(-Wall -Wextra -Wpedantic -Wconversion -Wshadow)
-    if(MYCOPERNICUS_WARNINGS_AS_ERRORS)
+    if(APOGEE_WARNINGS_AS_ERRORS)
         add_compile_options(-Werror)
     endif()
 endif()
@@ -113,14 +113,14 @@ find_package(Threads REQUIRED)
 
 add_subdirectory(libs/astro_core)
 add_subdirectory(libs/solvers)
-target_link_libraries(mycopernicus_astro_core PUBLIC Threads::Threads)
-target_link_libraries(mycopernicus_solvers PUBLIC Threads::Threads)
+target_link_libraries(apogee_astro_core PUBLIC Threads::Threads)
+target_link_libraries(apogee_solvers PUBLIC Threads::Threads)
 
-if(MYCOPERNICUS_BUILD_WORKBENCH)
+if(APOGEE_BUILD_WORKBENCH)
     add_subdirectory(apps/workbench)
 endif()
 
-if(MYCOPERNICUS_BUILD_TESTS)
+if(APOGEE_BUILD_TESTS)
     set(BUILD_TESTING ON)
     include(CTest)
     FetchContent_Declare(Catch2

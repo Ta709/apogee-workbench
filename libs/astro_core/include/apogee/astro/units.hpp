@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 MyCopernicus Contributors
+// Copyright 2026 Apogee Workbench Contributors
 // Licensed under the Apache License, Version 2.0.
 // See LICENSE in the repository root for full license text.
 #pragma once
@@ -8,7 +8,7 @@
 #include <stdexcept>
 #include <string_view>
 
-namespace mycopernicus::astro {
+namespace apogee::astro {
 
 // Lightweight SI quantities. Construction from a raw value is explicit; only
 // quantities with the same dimension can be added or compared.
@@ -56,5 +56,5 @@ using GravitationalParameter = Quantity<GravitationalParameterTag>;
 
 inline constexpr double pi = 3.141592653589793238462643383279502884;
 
-} // namespace mycopernicus::astro
+} // namespace apogee::astro
 

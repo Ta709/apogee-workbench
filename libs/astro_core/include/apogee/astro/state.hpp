@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 MyCopernicus Contributors
+// Copyright 2026 Apogee Workbench Contributors
 // Licensed under the Apache License, Version 2.0.
 // See LICENSE in the repository root for full license text.
 #pragma once
@@ -10,7 +10,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace mycopernicus::astro {
+namespace apogee::astro {
 
 struct Epoch final {
     // Seconds past J2000.0 on the TDB time scale (continuous SI seconds).
@@ -45,5 +45,5 @@ struct CartesianState final {
 [[nodiscard]] bool same_state_domain(const CartesianState& lhs, const CartesianState& rhs,
                                      double epoch_tolerance_seconds = 0.0) noexcept;
 
-} // namespace mycopernicus::astro
+} // namespace apogee::astro
 

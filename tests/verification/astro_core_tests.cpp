@@ -1,7 +1,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-#include "mycopernicus/astro/astro.hpp"
+#include "apogee/astro/astro.hpp"
 
 #include <cmath>
 #include <filesystem>
@@ -9,7 +9,7 @@
 #include <memory>
 #include <type_traits>
 
-using namespace mycopernicus::astro;
+using namespace apogee::astro;
 
 namespace {
 CartesianState circular_earth_orbit() {
@@ -362,13 +362,13 @@ TEST_CASE("mission JSON round-trips typed payloads and validates DAGs", "[astro]
     unsupported["schema_version"] = 999;
     REQUIRE_THROWS_AS(mission_from_json(unsupported), std::invalid_argument);
 
-    const auto path = std::filesystem::temp_directory_path() / "mycopernicus_astro_mission_test.json";
+    const auto path = std::filesystem::temp_directory_path() / "apogee_astro_mission_test.json";
     save_mission_atomic(mission, path);
     const Mission loaded = load_mission(path);
     REQUIRE(loaded.name == mission.name);
     std::filesystem::remove(path);
 
-    const auto invalid_path = std::filesystem::temp_directory_path() / "mycopernicus_astro_mission_invalid_test.json";
+    const auto invalid_path = std::filesystem::temp_directory_path() / "apogee_astro_mission_invalid_test.json";
     { std::ofstream invalid(invalid_path); invalid << "{\n  \"metadata\": }\n"; }
     std::string diagnostic;
     try { (void)load_mission(invalid_path); }

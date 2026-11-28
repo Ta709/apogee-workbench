@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 MyCopernicus Contributors
+// Copyright 2026 Apogee Workbench Contributors
 // Licensed under the Apache License, Version 2.0.
 // See LICENSE in the repository root for full license text.
 #pragma once
 
-#include "mycopernicus/astro/constants.hpp"
-#include "mycopernicus/astro/ephemeris.hpp"
-#include "mycopernicus/astro/state.hpp"
+#include "apogee/astro/constants.hpp"
+#include "apogee/astro/ephemeris.hpp"
+#include "apogee/astro/state.hpp"
 
 #include <Eigen/Core>
 
@@ -15,7 +15,7 @@
 #include <string>
 #include <vector>
 
-namespace mycopernicus::astro {
+namespace apogee::astro {
 
 using IntegratedState = Eigen::Matrix<double, 7, 1>; // [r(m), v(m/s), mass(kg)]
 
@@ -161,5 +161,5 @@ private:
     std::vector<std::shared_ptr<const ForceModel>> force_models_;
 };
 
-} // namespace mycopernicus::astro
+} // namespace apogee::astro
 

@@ -1,26 +1,26 @@
-add_executable(mycopernicus_verification
+add_executable(apogee_verification
     astro_core_tests.cpp)
-target_compile_features(mycopernicus_verification PRIVATE cxx_std_20)
-target_link_libraries(mycopernicus_verification
-    PRIVATE mycopernicus_astro_core Catch2::Catch2WithMain)
+target_compile_features(apogee_verification PRIVATE cxx_std_20)
+target_link_libraries(apogee_verification
+    PRIVATE apogee_astro_core Catch2::Catch2WithMain)
 
-add_executable(mycopernicus_solver_verification
+add_executable(apogee_solver_verification
     solver_tests.cpp)
-target_compile_features(mycopernicus_solver_verification PRIVATE cxx_std_20)
-target_link_libraries(mycopernicus_solver_verification
-    PRIVATE mycopernicus_solvers Catch2::Catch2WithMain)
+target_compile_features(apogee_solver_verification PRIVATE cxx_std_20)
+target_link_libraries(apogee_solver_verification
+    PRIVATE apogee_solvers Catch2::Catch2WithMain)
 
-if(TARGET mycopernicus_workbench_model)
-    add_executable(mycopernicus_workbench_mission_verification
+if(TARGET apogee_workbench_model)
+    add_executable(apogee_workbench_mission_verification
         workbench_mission_tests.cpp)
-    target_compile_features(mycopernicus_workbench_mission_verification PRIVATE cxx_std_20)
-    target_link_libraries(mycopernicus_workbench_mission_verification
-        PRIVATE mycopernicus_workbench_model Catch2::Catch2WithMain)
+    target_compile_features(apogee_workbench_mission_verification PRIVATE cxx_std_20)
+    target_link_libraries(apogee_workbench_mission_verification
+        PRIVATE apogee_workbench_model Catch2::Catch2WithMain)
 endif()
 
 include(Catch)
-catch_discover_tests(mycopernicus_verification)
-catch_discover_tests(mycopernicus_solver_verification)
-if(TARGET mycopernicus_workbench_mission_verification)
-    catch_discover_tests(mycopernicus_workbench_mission_verification)
+catch_discover_tests(apogee_verification)
+catch_discover_tests(apogee_solver_verification)
+if(TARGET apogee_workbench_mission_verification)
+    catch_discover_tests(apogee_workbench_mission_verification)
 endif()

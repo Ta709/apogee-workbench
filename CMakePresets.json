@@ -18,8 +18,8 @@
       },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "MYCOPERNICUS_BUILD_WORKBENCH": "ON",
-        "MYCOPERNICUS_BUILD_TESTS": "ON"
+        "APOGEE_BUILD_WORKBENCH": "ON",
+        "APOGEE_BUILD_TESTS": "ON"
       }
     },
     {
@@ -34,8 +34,8 @@
       },
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "MYCOPERNICUS_BUILD_WORKBENCH": "ON",
-        "MYCOPERNICUS_BUILD_TESTS": "ON"
+        "APOGEE_BUILD_WORKBENCH": "ON",
+        "APOGEE_BUILD_TESTS": "ON"
       }
     },
     {
@@ -53,8 +53,8 @@
         "CMAKE_C_COMPILER": "C:/msys64/ucrt64/bin/gcc.exe",
         "CMAKE_CXX_COMPILER": "C:/msys64/ucrt64/bin/g++.exe",
         "CMAKE_PREFIX_PATH": "C:/msys64/ucrt64",
-        "MYCOPERNICUS_BUILD_WORKBENCH": "ON",
-        "MYCOPERNICUS_BUILD_TESTS": "ON"
+        "APOGEE_BUILD_WORKBENCH": "ON",
+        "APOGEE_BUILD_TESTS": "ON"
       }
     },
     {
@@ -72,8 +72,8 @@
         "CMAKE_C_COMPILER": "C:/msys64/ucrt64/bin/gcc.exe",
         "CMAKE_CXX_COMPILER": "C:/msys64/ucrt64/bin/g++.exe",
         "CMAKE_PREFIX_PATH": "C:/msys64/ucrt64",
-        "MYCOPERNICUS_BUILD_WORKBENCH": "ON",
-        "MYCOPERNICUS_BUILD_TESTS": "ON"
+        "APOGEE_BUILD_WORKBENCH": "ON",
+        "APOGEE_BUILD_TESTS": "ON"
       }
     }
   ],

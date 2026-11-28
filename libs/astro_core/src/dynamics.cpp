@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 MyCopernicus Contributors
+// Copyright 2026 Apogee Workbench Contributors
 // Licensed under the Apache License, Version 2.0.
 // See LICENSE in the repository root for full license text.
-#include "mycopernicus/astro/dynamics.hpp"
+#include "apogee/astro/dynamics.hpp"
 
 #include <Eigen/Geometry>
 
@@ -11,7 +11,7 @@
 #include <sstream>
 #include <stdexcept>
 
-namespace mycopernicus::astro {
+namespace apogee::astro {
 namespace {
 void require_inertial(const ForceContext& context, const std::string& model) {
     if (context.frame != ReferenceFrame::J2000 && context.frame != ReferenceFrame::HeliocentricEcliptic)
@@ -352,6 +352,6 @@ const std::vector<std::shared_ptr<const ForceModel>>& DynamicsModel::force_model
     return force_models_;
 }
 
-} // namespace mycopernicus::astro
+} // namespace apogee::astro
 
 

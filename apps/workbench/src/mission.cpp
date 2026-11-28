@@ -1,6 +1,6 @@
-#include "mycopernicus/ui/mission.hpp"
+#include "apogee/ui/mission.hpp"
 
-#include "mycopernicus/astro/astro.hpp"
+#include "apogee/astro/astro.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -23,12 +23,12 @@
 #include <cstdio>
 #endif
 
-namespace mycopernicus::ui {
+namespace apogee::ui {
 namespace {
 using Json = nlohmann::json;
-using namespace mycopernicus::astro;
-constexpr const char* extensionKey = "mycopernicus_workbench_extensions";
-constexpr const char* propagationSettingsKey = "mycopernicus_workbench_propagation_settings";
+using namespace apogee::astro;
+constexpr const char* extensionKey = "apogee_workbench_extensions";
+constexpr const char* propagationSettingsKey = "apogee_workbench_propagation_settings";
 
 [[nodiscard]] Json propagationSettingsJson(const Propagate& s) {
     return {{"integrator", s.integrator},
@@ -185,8 +185,8 @@ bool missionHasRunnablePropagation(const Mission& mission) {
     return hasProp;
 }
 
-mycopernicus::astro::Mission toAstroMission(const Mission& mission) {
-    mycopernicus::astro::Mission out;
+apogee::astro::Mission toAstroMission(const Mission& mission) {
+    apogee::astro::Mission out;
     out.schema_version = 1;
     out.name = mission.name;
     out.description = mission.description;
@@ -233,8 +233,8 @@ MissionRunResult executeMission(const Mission& mission) {
     for (const auto& s : mission.segments) if (const auto* p = std::get_if<Propagate>(&s.payload)) propById[s.id] = *p;
     LowPrecisionAnalyticEphemeris ephem;
 
-    auto runCore = [&](const mycopernicus::astro::Mission& cm, bool stopOnTargeter) {
-        mycopernicus::astro::MissionRunOptions options;
+    auto runCore = [&](const apogee::astro::Mission& cm, bool stopOnTargeter) {
+        apogee::astro::MissionRunOptions options;
         options.stop_on_targeter = stopOnTargeter;
         options.propagation_config = [&](const std::string& segment_id, const PropagationSegment&) {
             PropagationConfig pcfg;
@@ -333,4 +333,4 @@ void saveMissionJson(const Mission& mission, const std::filesystem::path& path) 
     atomicWrite(document, path);
 }
 
-} // namespace mycopernicus::ui
+} // namespace apogee::ui

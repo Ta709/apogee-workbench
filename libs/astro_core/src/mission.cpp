@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 MyCopernicus Contributors
+// Copyright 2026 Apogee Workbench Contributors
 // Licensed under the Apache License, Version 2.0.
 // See LICENSE in the repository root for full license text.
-#include "mycopernicus/astro/mission.hpp"
+#include "apogee/astro/mission.hpp"
 
-#include "mycopernicus/astro/constants.hpp"
-#include "mycopernicus/astro/frames.hpp"
+#include "apogee/astro/constants.hpp"
+#include "apogee/astro/frames.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -26,7 +26,7 @@
 #include <windows.h>
 #endif
 
-namespace mycopernicus::astro {
+namespace apogee::astro {
 namespace {
 using json = nlohmann::json;
 
@@ -550,6 +550,6 @@ MissionExecutionResult Mission::execute(const MissionRunOptions& options) const 
     return result;
 }
 
-} // namespace mycopernicus::astro
+} // namespace apogee::astro
 
 

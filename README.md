@@ -1,8 +1,8 @@
-# MyCopernicus
+# Apogee Workbench
 
-> **Independent project disclaimer:** MyCopernicus is an independent open-source C++20 trajectory design and 3D orbital mechanics workbench inspired by NASA's Copernicus architecture. It is **not affiliated with, endorsed by, or sponsored by NASA**. NASA and Copernicus names are used only for descriptive, nominative reference.
+> **Independent project disclaimer:** Apogee Workbench is an independent open-source C++20 trajectory design and 3D orbital mechanics workbench inspired by NASA's Copernicus architecture. It is **not affiliated with, endorsed by, or sponsored by NASA**. NASA and Copernicus names are used only for descriptive, nominative reference.
 
-MyCopernicus is a native spacecraft trajectory workbench built with C++20, OpenGL 4.5, Dear ImGui, and ImPlot. It uses strict SI units internally (`m`, `kg`, `s`, `rad`, `N`) and converts to display units only at the UI boundary. Mission data is persisted as JSON.
+Apogee Workbench is a native spacecraft trajectory workbench built with C++20, OpenGL 4.5, Dear ImGui, and ImPlot. It uses strict SI units internally (`m`, `kg`, `s`, `rad`, `N`) and converts to display units only at the UI boundary. Mission data is persisted as JSON.
 
 ## Features
 
@@ -43,11 +43,11 @@ On Windows, `C:\Users\comp\Desktop\Runner_copernicus.bat` can launch the WSL bui
 
 ## User Guide
 
-See [`docs/MyCopernicus_User_Guide.pdf`](docs/MyCopernicus_User_Guide.pdf).
+See [`docs/Apogee_Workbench_User_Guide.pdf`](docs/Apogee_Workbench_User_Guide.pdf).
 
 ## Licensing & Attribution
 
-- MyCopernicus source is licensed under [Apache License 2.0](LICENSE).
+- Apogee Workbench source is licensed under [Apache License 2.0](LICENSE).
 - See [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for NASA GMAT attribution and third-party dependency licenses.
 - NASA GMAT is Apache-2.0 software; GMAT license text used for attribution is included in [`LICENSES/GMAT-APACHE-2.0.txt`](LICENSES/GMAT-APACHE-2.0.txt).
 

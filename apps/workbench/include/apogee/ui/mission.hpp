@@ -1,6 +1,6 @@
 #pragma once
 
-#include "mycopernicus/astro/mission.hpp"
+#include "apogee/astro/mission.hpp"
 
 #include <cstddef>
 #include <filesystem>
@@ -9,7 +9,7 @@
 #include <variant>
 #include <vector>
 
-namespace mycopernicus::ui {
+namespace apogee::ui {
 
 struct InitialState {
     double epochTdbSeconds{};
@@ -99,9 +99,9 @@ struct TargeterIterationRecord {
 };
 
 struct MissionRunResult {
-    std::vector<mycopernicus::astro::CartesianState> samples;
-    std::vector<mycopernicus::astro::EventRecord> events;
-    mycopernicus::astro::IntegratorStatistics statistics;
+    std::vector<apogee::astro::CartesianState> samples;
+    std::vector<apogee::astro::EventRecord> events;
+    apogee::astro::IntegratorStatistics statistics;
     std::vector<std::string> trace;
     std::string targeterDiagnostics;
     std::vector<TargeterIterationRecord> targeterHistory;
@@ -111,10 +111,10 @@ struct MissionRunResult {
 [[nodiscard]] std::string segmentType(const SegmentPayload& payload);
 [[nodiscard]] std::vector<ValidationIssue> validateMission(const Mission& mission);
 [[nodiscard]] bool missionHasRunnablePropagation(const Mission& mission);
-[[nodiscard]] mycopernicus::astro::Mission toAstroMission(const Mission& mission);
+[[nodiscard]] apogee::astro::Mission toAstroMission(const Mission& mission);
 [[nodiscard]] MissionRunResult executeMission(const Mission& mission);
 
 [[nodiscard]] Mission loadMissionJson(const std::filesystem::path& path);
 void saveMissionJson(const Mission& mission, const std::filesystem::path& path);
 
-} // namespace mycopernicus::ui
+} // namespace apogee::ui

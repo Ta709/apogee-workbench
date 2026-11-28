@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 MyCopernicus Contributors
+// Copyright 2026 Apogee Workbench Contributors
 // Licensed under the Apache License, Version 2.0.
 // See LICENSE in the repository root for full license text.
-#include "mycopernicus/astro/ephemeris.hpp"
+#include "apogee/astro/ephemeris.hpp"
 
-#include "mycopernicus/astro/constants.hpp"
+#include "apogee/astro/constants.hpp"
 
 #include <Eigen/Geometry>
 
@@ -15,7 +15,7 @@
 #include <string_view>
 #include <utility>
 
-namespace mycopernicus::astro {
+namespace apogee::astro {
 namespace {
 constexpr double seconds_per_day = 86400.0;
 constexpr double seconds_per_century = 36525.0 * seconds_per_day;
@@ -219,6 +219,6 @@ EphemerisState LowPrecisionAnalyticEphemeris::state(const std::string& body,
                              body_state.second - center_state.second), id(), fidelity_statement()};
 }
 
-} // namespace mycopernicus::astro
+} // namespace apogee::astro
 
 

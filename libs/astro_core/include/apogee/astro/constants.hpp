@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 MyCopernicus Contributors
+// Copyright 2026 Apogee Workbench Contributors
 // Licensed under the Apache License, Version 2.0.
 // See LICENSE in the repository root for full license text.
 #pragma once
 
-#include "mycopernicus/astro/units.hpp"
+#include "apogee/astro/units.hpp"
 
 #include <string>
 #include <unordered_map>
 
-namespace mycopernicus::astro {
+namespace apogee::astro {
 
 inline constexpr double astronomical_unit_m = 149597870700.0;
 inline constexpr double solar_irradiance_at_1au_wm2 = 1361.0;
@@ -36,5 +36,5 @@ public:
     [[nodiscard]] static const std::unordered_map<std::string, BodyConstants>& all();
 };
 
-} // namespace mycopernicus::astro
+} // namespace apogee::astro
 

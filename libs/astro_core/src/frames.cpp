@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 MyCopernicus Contributors
+// Copyright 2026 Apogee Workbench Contributors
 // Licensed under the Apache License, Version 2.0.
 // See LICENSE in the repository root for full license text.
-#include "mycopernicus/astro/frames.hpp"
+#include "apogee/astro/frames.hpp"
 
-#include "mycopernicus/astro/constants.hpp"
+#include "apogee/astro/constants.hpp"
 
 #include <cmath>
 #include <numbers>
 #include <sstream>
 
-namespace mycopernicus::astro {
+namespace apogee::astro {
 namespace {
 constexpr double arcsec_to_rad = std::numbers::pi / (180.0 * 3600.0);
 constexpr double deg_to_rad = std::numbers::pi / 180.0;
@@ -287,6 +287,6 @@ FrameTransform earth_moon_synodic_transform(Epoch epoch, const CartesianState& e
     return transform;
 }
 
-} // namespace mycopernicus::astro
+} // namespace apogee::astro
 
 

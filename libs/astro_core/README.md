@@ -1,6 +1,6 @@
-# `mycopernicus_astro_core`
+# `apogee_astro_core`
 
-This C++20 library is the backend numerical/data contract shared by the workbench and solvers. Public headers live in `include/mycopernicus/astro/`; include `mycopernicus/astro/astro.hpp` for the aggregate API. The target is `mycopernicus_astro_core` (alias `mycopernicus::astro_core`) and publicly links Eigen 3 and nlohmann/json.
+This C++20 library is the backend numerical/data contract shared by the workbench and solvers. Public headers live in `include/apogee/astro/`; include `apogee/astro/astro.hpp` for the aggregate API. The target is `apogee_astro_core` (alias `apogee::astro_core`) and publicly links Eigen 3 and nlohmann/json.
 
 ## State and units
 

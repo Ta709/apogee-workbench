@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 MyCopernicus Contributors
+// Copyright 2026 Apogee Workbench Contributors
 // Licensed under the Apache License, Version 2.0.
 // See LICENSE in the repository root for full license text.
-#include "mycopernicus/astro/constants.hpp"
-#include "mycopernicus/astro/state.hpp"
+#include "apogee/astro/constants.hpp"
+#include "apogee/astro/state.hpp"
 
 #include <cmath>
 #include <stdexcept>
 #include <unordered_map>
 
-namespace mycopernicus::astro {
+namespace apogee::astro {
 namespace {
 const std::unordered_map<std::string, BodyConstants>& catalog_data() {
     static const std::unordered_map<std::string, BodyConstants> bodies{
@@ -82,6 +82,6 @@ bool same_state_domain(const CartesianState& lhs, const CartesianState& rhs,
            std::abs(lhs.epoch.tdb_seconds - rhs.epoch.tdb_seconds) <= epoch_tolerance_seconds;
 }
 
-} // namespace mycopernicus::astro
+} // namespace apogee::astro
 
 

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 MyCopernicus Contributors
+// Copyright 2026 Apogee Workbench Contributors
 // Licensed under the Apache License, Version 2.0.
 // See LICENSE in the repository root for full license text.
-#include <mycopernicus/solvers/differential_corrector.hpp>
+#include <apogee/solvers/differential_corrector.hpp>
 
 #include <Eigen/QR>
 #include <Eigen/SVD>
@@ -12,7 +12,7 @@
 #include <exception>
 #include <utility>
 
-namespace mycopernicus::solvers {
+namespace apogee::solvers {
 namespace {
 
 struct Evaluated {
@@ -410,5 +410,5 @@ DifferentialCorrectorResult correct_differentially(
     return result;
 }
 
-} // namespace mycopernicus::solvers
+} // namespace apogee::solvers
 

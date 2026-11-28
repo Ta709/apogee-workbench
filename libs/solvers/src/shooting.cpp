@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 MyCopernicus Contributors
+// Copyright 2026 Apogee Workbench Contributors
 // Licensed under the Apache License, Version 2.0.
 // See LICENSE in the repository root for full license text.
-#include <mycopernicus/solvers/shooting.hpp>
+#include <apogee/solvers/shooting.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <exception>
 #include <utility>
 
-namespace mycopernicus::solvers {
+namespace apogee::solvers {
 namespace {
 
 bool any_component(const std::array<bool, 3>& components) {
     return std::any_of(components.begin(), components.end(), [](bool value) { return value; });
 }
 
-bool finite_state(const mycopernicus::astro::CartesianState& state) {
+bool finite_state(const apogee::astro::CartesianState& state) {
     return std::isfinite(state.epoch.tdb_seconds) && state.position_m.allFinite() &&
            state.velocity_mps.allFinite() && std::isfinite(state.mass_kg) && state.mass_kg > 0.0;
 }
@@ -137,5 +137,5 @@ ShootingResult solve_shooting(const ShootingProblem& problem, std::stop_token st
     return result;
 }
 
-} // namespace mycopernicus::solvers
+} // namespace apogee::solvers
 

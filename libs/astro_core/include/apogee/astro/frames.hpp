@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 MyCopernicus Contributors
+// Copyright 2026 Apogee Workbench Contributors
 // Licensed under the Apache License, Version 2.0.
 // See LICENSE in the repository root for full license text.
 #pragma once
 
-#include "mycopernicus/astro/state.hpp"
+#include "apogee/astro/state.hpp"
 
 #include <Eigen/Geometry>
 
 #include <optional>
 #include <stdexcept>
 
-namespace mycopernicus::astro {
+namespace apogee::astro {
 
 class FrameError : public std::runtime_error {
 public:
@@ -62,5 +62,5 @@ struct EarthOrientation final {
 [[nodiscard]] FrameTransform earth_moon_synodic_transform(
     Epoch epoch, const CartesianState& earth_state, const CartesianState& moon_state);
 
-} // namespace mycopernicus::astro
+} // namespace apogee::astro
 

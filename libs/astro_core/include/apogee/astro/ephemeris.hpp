@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 MyCopernicus Contributors
+// Copyright 2026 Apogee Workbench Contributors
 // Licensed under the Apache License, Version 2.0.
 // See LICENSE in the repository root for full license text.
 #pragma once
 
-#include "mycopernicus/astro/state.hpp"
+#include "apogee/astro/state.hpp"
 
 #include <stdexcept>
 #include <string>
 #include <vector>
 
-namespace mycopernicus::astro {
+namespace apogee::astro {
 
 class EphemerisError : public std::runtime_error {
 public:
@@ -47,5 +47,5 @@ public:
     [[nodiscard]] std::string fidelity_statement() const override;
 };
 
-} // namespace mycopernicus::astro
+} // namespace apogee::astro
 

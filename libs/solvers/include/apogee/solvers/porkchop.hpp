@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 MyCopernicus Contributors
+// Copyright 2026 Apogee Workbench Contributors
 // Licensed under the Apache License, Version 2.0.
 // See LICENSE in the repository root for full license text.
 #pragma once
 
-#include <mycopernicus/astro/state.hpp>
-#include <mycopernicus/solvers/lambert.hpp>
+#include <apogee/astro/state.hpp>
+#include <apogee/solvers/lambert.hpp>
 
 #include <stop_token>
 #include <string>
@@ -14,10 +14,10 @@
 #include <optional>
 #include <cstddef>
 
-namespace mycopernicus::solvers {
+namespace apogee::solvers {
 
 struct BodyStateEvaluation {
-    std::optional<mycopernicus::astro::CartesianState> state;
+    std::optional<apogee::astro::CartesianState> state;
     std::string diagnostic;
 };
 
@@ -26,14 +26,14 @@ struct BodyStateEvaluation {
 // TDB epoch. The provider/data fidelity remains the caller's responsibility.
 struct BodyEndpoint {
     std::string name;
-    std::function<BodyStateEvaluation(const mycopernicus::astro::Epoch&)> state_at;
+    std::function<BodyStateEvaluation(const apogee::astro::Epoch&)> state_at;
 };
 
 struct PorkchopRequest {
     BodyEndpoint departure_body;
     BodyEndpoint arrival_body;
-    std::vector<mycopernicus::astro::Epoch> departure_epochs;
-    std::vector<mycopernicus::astro::Epoch> arrival_epochs;
+    std::vector<apogee::astro::Epoch> departure_epochs;
+    std::vector<apogee::astro::Epoch> arrival_epochs;
     double central_body_mu_m3_s2{0.0};
     LambertOptions lambert{};
     std::size_t max_workers{0}; // zero selects a bounded hardware-concurrency count
@@ -72,5 +72,5 @@ struct PorkchopResult {
     const PorkchopRequest& request,
     std::stop_token stop_token = {});
 
-} // namespace mycopernicus::solvers
+} // namespace apogee::solvers
 

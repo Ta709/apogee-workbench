@@ -1,12 +1,12 @@
-# MyCopernicus — Architecture and Build Plan
+# Apogee-Workbench — Architecture and Build Plan
 
 **Status:** Initial implementation architecture  
-**Project root:** `C:\Users\comp\CODE\MyCopernicus`  
+**Project root:** `C:\Users\comp\CODE\Apogee-Workbench`  
 **Research/toolchain inspection:** 2026-11-28
 
 ## 1. Product intent and fidelity boundaries
 
-MyCopernicus is a native C++20 engineering workbench inspired by the *workflow* of NASA's Copernicus: define a trajectory as an editable sequence of segments, propagate and target the resulting trajectory, inspect numerical convergence and telemetry, visualize the mission in 3D, and persist the mission as a portable JSON document. It is not NASA software, does not claim compatibility with Copernicus mission files, and must not imply NASA endorsement.
+Apogee-Workbench is a native C++20 engineering workbench inspired by the *workflow* of NASA's Copernicus: define a trajectory as an editable sequence of segments, propagate and target the resulting trajectory, inspect numerical convergence and telemetry, visualize the mission in 3D, and persist the mission as a portable JSON document. It is not NASA software, does not claim compatibility with Copernicus mission files, and must not imply NASA endorsement.
 
 NASA's public overview describes Copernicus as a generalized spacecraft trajectory design and optimization system spanning planet/moon-centered, libration-point, planet-moon, interplanetary, asteroid, and comet missions. It explicitly mentions finite-burn modeling, CR3BP propagation, shadow/eclipse model upgrades, and reference-frame features in its release history. These are sound design cues for a general-purpose tool, not evidence that this independent application already implements equivalent fidelity. See [Research notes](#15-research-notes).
 
@@ -49,23 +49,23 @@ For debugging, use a separate `build-debug` directory and configure with `-DCMAK
 ## 3. Repository layout and CMake target graph
 
 ```text
-MyCopernicus/
+Apogee-Workbench/
 ├── CMakeLists.txt                  # options, compiler policy, dependency setup, top-level graph
 ├── CMakePresets.json               # reproducible Ninja/UCRT64 release and debug presets
 ├── ARCHITECTURE.md
 ├── cmake/                          # warnings, dependency adapters, platform helpers
 ├── libs/
 │   ├── astro_core/                 # units, constants, time, frames, ephemerides, force models,
-│   │   ├── include/mycopernicus/astro/
+│   │   ├── include/apogee/astro/
 │   │   ├── src/
 │   │   └── CMakeLists.txt
 │   └── solvers/                    # Lambert, shooting correction, porkchop evaluation
-│       ├── include/mycopernicus/solvers/
+│       ├── include/apogee/solvers/
 │       ├── src/
 │       └── CMakeLists.txt
 ├── apps/
 │   └── workbench/                  # native GLFW/OpenGL + Dear ImGui/ImPlot app
-│       ├── include/mycopernicus/ui/
+│       ├── include/apogee/ui/
 │       ├── src/
 │       └── CMakeLists.txt
 └── tests/
@@ -76,12 +76,12 @@ MyCopernicus/
 
 Public target boundaries:
 
-- `mycopernicus_astro_core`: Eigen3, no UI, no JSON/UI rendering assumptions.
-- `mycopernicus_solvers`: depends on `astro_core` and Eigen3; does not depend on the workbench.
-- `mycopernicus_workbench`: depends on core/solvers and presentation libraries; sole owner of display-unit conversion and rendering.
-- `mycopernicus_verification`: Catch2 tests against core/solvers; Catch2 is not a dependency of the application target.
+- `apogee_astro_core`: Eigen3, no UI, no JSON/UI rendering assumptions.
+- `apogee_solvers`: depends on `astro_core` and Eigen3; does not depend on the workbench.
+- `apogee_workbench`: depends on core/solvers and presentation libraries; sole owner of display-unit conversion and rendering.
+- `apogee_verification`: Catch2 tests against core/solvers; Catch2 is not a dependency of the application target.
 
-Use CMake target-scoped include paths, compile features (`cxx_std_20`), and dependencies. Keep third-party warnings out of project warning policy. Enable CTest and tests by default for developer builds, but support `-DMYCOPERNICUS_BUILD_TESTS=OFF` for an application-only package. The app must remain buildable without fetching test-only Catch2 when tests are disabled.
+Use CMake target-scoped include paths, compile features (`cxx_std_20`), and dependencies. Keep third-party warnings out of project warning policy. Enable CTest and tests by default for developer builds, but support `-DAPOGEE_BUILD_TESTS=OFF` for an application-only package. The app must remain buildable without fetching test-only Catch2 when tests are disabled.
 
 ## 4. Dependency policy
 
@@ -197,12 +197,12 @@ The available web-search integration returned HTTP 402 for general searches duri
 
 ## 16. Current implementation status and native WSL2 build
 
-**Verified environment:** Ubuntu 24.04 WSL2 with WSLg (`DISPLAY=:0`, `WAYLAND_DISPLAY=wayland-0`), GCC 13.3.0, CMake 3.28.3, Ninja 1.11.1, system GLFW 3.3.10, Mesa/OpenGL development libraries, and Python GLAD dependencies. The Linux build uses native ext4 at `~/projects/MyCopernicus`; Windows-generated `build/` and `CMakeFiles/` are excluded from source sync.
+**Verified environment:** Ubuntu 24.04 WSL2 with WSLg (`DISPLAY=:0`, `WAYLAND_DISPLAY=wayland-0`), GCC 13.3.0, CMake 3.28.3, Ninja 1.11.1, system GLFW 3.3.10, Mesa/OpenGL development libraries, and Python GLAD dependencies. The Linux build uses native ext4 at `~/projects/Apogee-Workbench`; Windows-generated `build/` and `CMakeFiles/` are excluded from source sync.
 
 Linux configure/build/test commands:
 
 ```bash
-cd ~/projects/MyCopernicus
+cd ~/projects/Apogee-Workbench
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ctest --test-dir build --output-on-failure
@@ -217,7 +217,7 @@ This revision is an explicitly scoped first implementation, not the full feature
 - **Solvers implemented:** point-mass Izzo/Lancaster–Blanchard Lambert roots including multi-revolution branches, bounded/cancellable porkchop evaluation, and scaled finite-difference shooting/correction primitives. Mission-linked targeting objectives are not wired into the workbench.
 - **Workbench implemented:** blank native GLFW/OpenGL + Dear ImGui/ImPlot shell, JSON mission operations, editable sequence/inspector, and background real DP5(4) point-mass propagation. Its current trajectory view is a 2D XY projection, not the specified interactive 3D viewport; impulse/finite-burn/targeter execution, porkchop UI, camera/frame-lock, timeline playback, and production-grade job cancellation are not complete. 60 fps has not been measured on reference hardware.
 - **Verification:** backend Catch2 checks exercise only implemented equations and declared tolerances. The integrated Ubuntu 24.04 WSL2 Release build completed with GCC 13.3.0 and Ninja 1.11.1. CTest passed 13/13, including the 50-orbit energy and angular-momentum relative-error assertions `<1e-12`, closed-form Hohmann values, circular Lambert closure, corrector convergence, and workbench mission JSON round-trip.
-- **WSLg smoke test:** a visible 1440×920 window titled `MyCopernicus Workbench` was observed under Mesa OpenGL 4.5 (llvmpipe software rendering). No shader/runtime diagnostic was printed during startup; app-owned `Ctrl+Q` closed the final run cleanly with exit status 0. An earlier direct X11 window-close test triggered a `BadDrawable` MIT-SHM teardown error, so use the application-owned exit path for smoke testing. This software-rendered result says nothing about GPU frame rate.
+- **WSLg smoke test:** a visible 1440×920 window titled `Apogee Workbench` was observed under Mesa OpenGL 4.5 (llvmpipe software rendering). No shader/runtime diagnostic was printed during startup; app-owned `Ctrl+Q` closed the final run cleanly with exit status 0. An earlier direct X11 window-close test triggered a `BadDrawable` MIT-SHM teardown error, so use the application-owned exit path for smoke testing. This software-rendered result says nothing about GPU frame rate.
 
 Treat every omitted item above as a capability gap, not an implicit approximation. The executable is an engineering prototype with a real numerical core and honest model constraints; it is not flight-certified and must not be used as a substitute for validated mission-analysis software.
 

@@ -1,4 +1,4 @@
-#include <mycopernicus/ui/mission.hpp>
+#include <apogee/ui/mission.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -6,7 +6,7 @@
 #include <filesystem>
 #include <string>
 
-using namespace mycopernicus::ui;
+using namespace apogee::ui;
 
 TEST_CASE("workbench JSON round-trip preserves integrator controls and extension segments", "[workbench][mission][json]") {
     Mission mission;
@@ -46,7 +46,7 @@ TEST_CASE("workbench JSON round-trip preserves integrator controls and extension
     tgt.objective = "radius_m"; tgt.variable = "dvx_mps"; tgt.targetValue = 6'800'000.0; tgt.tolerance = 0.25; tgt.maximumIterations = 16; tgt.perturbation = 0.1;
     mission.segments.push_back(makeSegment(tgt, 4));
 
-    const auto path = std::filesystem::temp_directory_path() / "mycopernicus_workbench_roundtrip.json";
+    const auto path = std::filesystem::temp_directory_path() / "apogee_workbench_roundtrip.json";
     saveMissionJson(mission, path);
     const Mission loaded = loadMissionJson(path);
     std::error_code ignored;

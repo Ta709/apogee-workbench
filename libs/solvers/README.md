@@ -1,9 +1,9 @@
 # Trajectory solvers
 
-`mycopernicus_solvers` is a C++20 library with public headers in
-`include/mycopernicus/solvers/`. It links publicly to `mycopernicus_astro_core`
+`apogee_solvers` is a C++20 library with public headers in
+`include/apogee/solvers/`. It links publicly to `apogee_astro_core`
 and `Eigen3::Eigen`, and consumes the agreed core state header
-`<mycopernicus/astro/state.hpp>`.
+`<apogee/astro/state.hpp>`.
 
 ## Lambert transfer
 

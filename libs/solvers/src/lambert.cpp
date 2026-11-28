@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 MyCopernicus Contributors
+// Copyright 2026 Apogee Workbench Contributors
 // Licensed under the Apache License, Version 2.0.
 // See LICENSE in the repository root for full license text.
-#include <mycopernicus/solvers/lambert.hpp>
+#include <apogee/solvers/lambert.hpp>
 
 #include <Eigen/Geometry>
 
@@ -13,7 +13,7 @@
 #include <numeric>
 #include <utility>
 
-namespace mycopernicus::solvers {
+namespace apogee::solvers {
 namespace {
 
 constexpr double kTiny = 64.0 * std::numeric_limits<double>::epsilon();
@@ -382,5 +382,5 @@ LambertResult solve_lambert_izzo(
     return result;
 }
 
-} // namespace mycopernicus::solvers
+} // namespace apogee::solvers
 

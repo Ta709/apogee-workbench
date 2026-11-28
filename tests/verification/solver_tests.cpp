@@ -1,5 +1,5 @@
-#include <mycopernicus/solvers/differential_corrector.hpp>
-#include <mycopernicus/solvers/lambert.hpp>
+#include <apogee/solvers/differential_corrector.hpp>
+#include <apogee/solvers/lambert.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -8,7 +8,7 @@
 #include <numbers>
 #include <vector>
 
-using namespace mycopernicus::solvers;
+using namespace apogee::solvers;
 
 TEST_CASE("Lambert zero-revolution circular quarter-orbit matches the analytical solution", "[solvers][lambert]") {
     constexpr double radius_m = 7'000'000.0;
