@@ -7,13 +7,41 @@ Apogee Workbench is a native spacecraft trajectory workbench built with C++20, O
 ## Features
 
 - **Propagation & integrators**: Dormand–Prince 5(4) (`dopri54`) and Prince–Dormand 7(8) (`pd78`) adaptive integrators.
-- **Physics models**: point-mass gravity, J2, zonal J2–J4, full configurable gravity, exponential/US76 drag, cannonball SRP with cylindrical eclipse shadow, and Earth–Moon CR3BP dynamics.
+- **Physics models**: point-mass gravity, J2, zonal J2–J4, configurable gravity, exponential/US76 drag, cannonball SRP with cylindrical eclipse shadow, and Earth–Moon CR3BP dynamics.
 - **Frames & ephemeris**: J2000/Earth-fixed transforms via IAU-76/FK5 precession+nutation engineering approximation; JPL approximate Kepler elements (1800–2050) for Sun/Earth/Moon/Mars/Venus/Jupiter.
 - **Solvers**: Izzo-style Lambert solver, multi-rev porkchop grid evaluation, and differential-correction targeter with iteration history.
 - **Workbench UI**: NASA Copernicus-inspired 4-pane Dear ImGui layout, OpenGL 4.5 reverse-Z 3D viewport with arcball camera, inertial/CR3BP display lock, trajectory markers, Δv vectors, async mission execution, clickable porkchop heatmap, and live targeter convergence plot.
 - **Verification**: Catch2 tests run through CTest.
 
-## Repository Layout
+## Quick Start (Linux / WSL2)
+
+### Dependencies (Ubuntu/Debian)
+
+```bash
+sudo apt-get update
+sudo apt-get install -y build-essential cmake ninja-build pkg-config \
+  libglfw3-dev libgl1-mesa-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
+```
+
+### Build and test
+
+```bash
+git clone https://github.com/<your-org>/Apogee-Workbench.git
+cd Apogee-Workbench
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+```
+
+### Run
+
+```bash
+./build/apps/workbench/workbench
+```
+
+On Windows/WSL2, run the binary from a WSL shell with WSLg or an X server available.
+
+## Architecture Overview
 
 ```text
 apps/workbench/     Native ImGui/OpenGL workbench
@@ -23,23 +51,7 @@ tests/verification/ Catch2 verification tests
 docs/               User guide PDF
 ```
 
-## Build (Ubuntu 24.04 / WSL2)
-
-Dependencies are resolved from local/system packages when available; otherwise CMake FetchContent pins and fetches compatible versions.
-
-```bash
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j
-ctest --test-dir build --output-on-failure
-```
-
-Run the workbench:
-
-```bash
-./build/apps/workbench/workbench
-```
-
-On Windows, `C:\Users\comp\Desktop\Runner_copernicus.bat` can launch the WSL build.
+For engineering details, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## User Guide
 

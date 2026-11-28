@@ -1,7 +1,7 @@
 # Apogee-Workbench — Architecture and Build Plan
 
 **Status:** Initial implementation architecture  
-**Project root:** `C:\Users\comp\CODE\Apogee-Workbench`  
+**Project root:** `repository root`  
 **Research/toolchain inspection:** 2026-11-28
 
 ## 1. Product intent and fidelity boundaries
@@ -22,7 +22,7 @@ The project directory was empty at inspection. Non-destructive checks found:
 |---|---|
 | C++ compiler | MSYS2 UCRT64 `g++.exe`, GCC 15.2.0 (`C:\msys64\ucrt64\bin\g++.exe`) |
 | C compiler | MSYS2 UCRT64 `gcc.exe`, GCC 15.2.0 (`C:\msys64\ucrt64\bin\gcc.exe`) |
-| Build generator | Ninja 1.13.2 (`C:\Users\comp\AppData\Local\Microsoft\WinGet\Links\ninja.exe`) |
+| Build generator | Ninja 1.13.2 (`ninja (system PATH)`) |
 | CMake | 4.4.4 (`C:\Program Files\CMake\bin\cmake.exe`) |
 | Other build tools | `mingw32-make` 4.4.1 is present; `msbuild` is not on PATH |
 | MSVC / LLVM | `cl.exe`, `clang++`, and `vswhere.exe` were not found in the probed PATH/common install locations |
@@ -223,9 +223,9 @@ Treat every omitted item above as a capability gap, not an implicit approximatio
 
 ## 17. Read-only GMAT reference mining
 
-The installed GMAT runtime is at `/mnt/c/Users/comp/Software/gmat-win-R2025a/GMAT_R2025a`. Its `src/base/propagator`, `forcemodel`, `coordsystem`, `solver`, and `util` source directories are not included in that Windows distribution. The installation does contain the Apache-2.0 `License.txt`, `data/gravity/earth/JGM3.cof`, `data/gravity/earth/EGM96.cof`, `data/atmosphere/earth/EarthExponentialAtmosphereData.txt`, and Mars exponential-atmosphere data. These were inspected read-only. The portfolio directory also contains user-owned `.script` content; no GMAT script was opened or executed.
+The installed GMAT runtime is at `<GMAT installation, read-only>`. Its `src/base/propagator`, `forcemodel`, `coordsystem`, `solver`, and `util` source directories are not included in that Windows distribution. The installation does contain the Apache-2.0 `License.txt`, `data/gravity/earth/JGM3.cof`, `data/gravity/earth/EGM96.cof`, `data/atmosphere/earth/EarthExponentialAtmosphereData.txt`, and Mars exponential-atmosphere data. These were inspected read-only. The portfolio directory also contains user-owned `.script` content; no GMAT script was opened or executed.
 
-For algorithm study only, a sparse upstream source snapshot was fetched read-only to `/home/nate/projects/.gmat-reference` at commit `b8aec552a8f34a9212063adc3f249bd2315397a3`. Reviewed references include `PrinceDormand78.cpp` (13-stage Prince–Dormand 7(8) tableau), `RungeKutta.cpp` adaptive exponent/error flow, `DragForce.cpp` relative-velocity drag equation, `SolarRadiationPressure.cpp` inverse-square pressure/shadow-state structure, `HarmonicField.cpp`, `TransformUtil.cpp`, and `DifferentialCorrector.cpp`/`Jacobian.cpp`. The sparse checkout has no `src/base/util` directory at that revision. The adapted tableau is attributed in source; the local GMAT Apache-2.0 license text is carried at `LICENSES/GMAT-APACHE-2.0.txt`, with provenance in `THIRD_PARTY_NOTICES.md`. No GMAT binary, `.script`, installed source, or reference snapshot was executed or modified.
+For algorithm study only, a sparse upstream source snapshot was fetched read-only to `<read-only GMAT source reference snapshot>` at commit `b8aec552a8f34a9212063adc3f249bd2315397a3`. Reviewed references include `PrinceDormand78.cpp` (13-stage Prince–Dormand 7(8) tableau), `RungeKutta.cpp` adaptive exponent/error flow, `DragForce.cpp` relative-velocity drag equation, `SolarRadiationPressure.cpp` inverse-square pressure/shadow-state structure, `HarmonicField.cpp`, `TransformUtil.cpp`, and `DifferentialCorrector.cpp`/`Jacobian.cpp`. The sparse checkout has no `src/base/util` directory at that revision. The adapted tableau is attributed in source; the local GMAT Apache-2.0 license text is carried at `LICENSES/GMAT-APACHE-2.0.txt`, with provenance in `THIRD_PARTY_NOTICES.md`. No GMAT binary, `.script`, installed source, or reference snapshot was executed or modified.
 
 
 ## Phase 2 Upgrade (2026-11)

@@ -12,9 +12,9 @@ repositories remain authoritative.
 - **Copyright**: United States Government as represented by the Administrator of the
   National Aeronautics and Space Administration (per GMAT license/headers)
 - **Local license text**: `LICENSES/GMAT-APACHE-2.0.txt`
-- **Reference snapshot inspected**: `/home/nate/projects/.gmat-reference`, commit
+- **Reference snapshot inspected**: `<read-only GMAT source reference snapshot>`, commit
   `b8aec552a8f34a9212063adc3f249bd2315397a3` (read-only; not built/executed)
-- **Installed GMAT inspected read-only**: `C:\Users\comp\Software\gmat-win-R2025a\GMAT_R2025a`
+- **Installed GMAT inspected read-only**: `<GMAT installation, read-only>`
 
 ### GMAT-derived/adapted material in this repository
 
