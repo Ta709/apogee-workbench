@@ -260,12 +260,16 @@ void handleDialogs(AppState& app){
     if(ImGui::BeginPopupModal("About",&app.showAbout,ImGuiWindowFlags_AlwaysAutoResize)){ ImGui::Text("Apogee Workbench"); ImGui::Separator(); ImGui::TextWrapped("An independent open-source C++20 trajectory design and 3D orbital mechanics workbench inspired by NASA's Copernicus architecture. Not affiliated with or endorsed by NASA."); ImGui::Spacing(); ImGui::TextDisabled("Strict SI internal units, JSON mission persistence, async execution."); if(ImGui::Button("Close")) ImGui::CloseCurrentPopup(); ImGui::EndPopup(); }
 }
 
-void drawTopBar(AppState& app, GLFWwindow* window){
+float drawTopBar(AppState& app, GLFWwindow* window){
     ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(vp->WorkPos); ImGui::SetNextWindowSize(ImVec2(vp->WorkSize.x, 42));
-    ImGuiWindowFlags f = ImGuiWindowFlags_NoDocking|ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_MenuBar;
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8,6));
-    ImGui::Begin("##TopBar", nullptr, f);
+    const float toolbarHeight = ImGui::GetFrameHeight() + ImGui::GetFrameHeightWithSpacing() + 10.0f;
+    ImGuiWindowFlags f = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_MenuBar;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 4));
+    if (!ImGui::BeginViewportSideBar("##TopToolbar", vp, ImGuiDir_Up, toolbarHeight, f)) {
+        ImGui::PopStyleVar();
+        ImGui::End();
+        return toolbarHeight;
+    }
     if(ImGui::BeginMenuBar()){
         if(ImGui::BeginMenu("File")){
             if(ImGui::MenuItem("New","Ctrl+N")) app.requestNew=true;
@@ -315,8 +319,10 @@ void drawTopBar(AppState& app, GLFWwindow* window){
     ImGui::SameLine();
     ImGui::TextDisabled("| Frame: %s", app.camera.rotatingFrame?"CR3BP rotating":"Inertial/J2000");
     tip("Display Frame: Inertial/J2000 shows non-rotating inertial view. CR3BP rotating locks display to synodic rotating frame for Earth-Moon CR3BP visualization.");
+    const float actualHeight = ImGui::GetWindowSize().y;
     ImGui::End();
     ImGui::PopStyleVar();
+    return actualHeight;
 }
 
 void drawIterations(AppState& app){
@@ -798,8 +804,8 @@ int main(int,char**){
         ImGui_ImplOpenGL3_NewFrame(); ImGui_ImplGlfw_NewFrame(); ImGui::NewFrame();
         drawTopBar(app, window);
         ImGuiViewport* viewport = ImGui::GetMainViewport();
-        ImVec2 hostPos = ImVec2(viewport->WorkPos.x, viewport->WorkPos.y + 42);
-        ImVec2 hostSize = ImVec2(viewport->WorkSize.x, viewport->WorkSize.y - 42);
+        ImVec2 hostPos = viewport->WorkPos;
+        ImVec2 hostSize = viewport->WorkSize;
         ImGui::SetNextWindowPos(hostPos); ImGui::SetNextWindowSize(hostSize); ImGui::SetNextWindowViewport(viewport->ID);
         ImGuiWindowFlags host_flags = ImGuiWindowFlags_NoDocking|ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoCollapse|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoBringToFrontOnFocus|ImGuiWindowFlags_NoNavFocus;
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding,0.0f); ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize,0.0f); ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(0,0));

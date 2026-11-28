@@ -28,8 +28,8 @@ sudo apt-get install -y build-essential cmake ninja-build pkg-config \
 ### Build and test
 
 ```bash
-git clone https://github.com/<your-org>/Apogee-Workbench.git
-cd Apogee-Workbench
+git clone https://github.com/Ta709/apogee-workbench.git
+cd apogee-workbench
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ctest --test-dir build --output-on-failure
