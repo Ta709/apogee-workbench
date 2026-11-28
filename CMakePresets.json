@@ -1,0 +1,108 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "linux-release",
+      "displayName": "Ubuntu/Linux GCC + Ninja (Release)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "MYCOPERNICUS_BUILD_WORKBENCH": "ON",
+        "MYCOPERNICUS_BUILD_TESTS": "ON"
+      }
+    },
+    {
+      "name": "linux-debug",
+      "displayName": "Ubuntu/Linux GCC + Ninja (Debug)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-debug",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "MYCOPERNICUS_BUILD_WORKBENCH": "ON",
+        "MYCOPERNICUS_BUILD_TESTS": "ON"
+      }
+    },
+    {
+      "name": "windows-ucrt64-release",
+      "displayName": "MSYS2 UCRT64 GCC + Ninja (Release)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-win",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_C_COMPILER": "C:/msys64/ucrt64/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "C:/msys64/ucrt64/bin/g++.exe",
+        "CMAKE_PREFIX_PATH": "C:/msys64/ucrt64",
+        "MYCOPERNICUS_BUILD_WORKBENCH": "ON",
+        "MYCOPERNICUS_BUILD_TESTS": "ON"
+      }
+    },
+    {
+      "name": "windows-ucrt64-debug",
+      "displayName": "MSYS2 UCRT64 GCC + Ninja (Debug)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-win-debug",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_COMPILER": "C:/msys64/ucrt64/bin/gcc.exe",
+        "CMAKE_CXX_COMPILER": "C:/msys64/ucrt64/bin/g++.exe",
+        "CMAKE_PREFIX_PATH": "C:/msys64/ucrt64",
+        "MYCOPERNICUS_BUILD_WORKBENCH": "ON",
+        "MYCOPERNICUS_BUILD_TESTS": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "linux-release", "configurePreset": "linux-release" },
+    { "name": "linux-debug", "configurePreset": "linux-debug" },
+    { "name": "windows-ucrt64-release", "configurePreset": "windows-ucrt64-release" },
+    { "name": "windows-ucrt64-debug", "configurePreset": "windows-ucrt64-debug" }
+  ],
+  "testPresets": [
+    {
+      "name": "linux-release",
+      "configurePreset": "linux-release",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "linux-debug",
+      "configurePreset": "linux-debug",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "windows-ucrt64-release",
+      "configurePreset": "windows-ucrt64-release",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "windows-ucrt64-debug",
+      "configurePreset": "windows-ucrt64-debug",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}
