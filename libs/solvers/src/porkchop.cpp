@@ -139,8 +139,20 @@ PorkchopResult evaluate_porkchop(const PorkchopRequest& request, std::stop_token
             const double flight_time = request.arrival_epochs[arrival_index].tdb_seconds -
                                        request.departure_epochs[departure_index].tdb_seconds;
             cell.time_of_flight_s = flight_time;
-            if (!std::isfinite(flight_time) || flight_time <= 0.0) {
+            if (!std::isfinite(flight_time) || flight_time <= 1.0) {
                 cell.diagnostic = "Arrival epoch must be later than departure epoch.";
+                completed.fetch_add(1, std::memory_order_relaxed);
+                continue;
+            }
+            // guard degenerate transfer geometry
+            const double r1n = departure.state.position_m.norm();
+            const double r2n = arrival.state.position_m.norm();
+            if (!(r1n > 0.0) || !(r2n > 0.0)) { cell.diagnostic="Degenerate endpoint radius."; completed.fetch_add(1,std::memory_order_relaxed); continue; }
+            double cosTA = departure.state.position_m.dot(arrival.state.position_m) / (r1n*r2n);
+            cosTA = std::clamp(cosTA, -1.0, 1.0);
+            const double ta = std::acos(cosTA);
+            if (!std::isfinite(ta) || ta < 1.0e-5 || std::abs(ta - M_PI) < 1.0e-5) {
+                cell.diagnostic = "Degenerate transfer angle (near 0 or 180 deg).";
                 completed.fetch_add(1, std::memory_order_relaxed);
                 continue;
             }
@@ -172,8 +184,10 @@ PorkchopResult evaluate_porkchop(const PorkchopRequest& request, std::stop_token
             cell.total_delta_v_mps = cell.departure_delta_v_mps + cell.arrival_delta_v_mps;
             cell.departure_c3_m2_s2 = departure_excess.squaredNorm();
             cell.transfer = transfer.solution;
-            if (!std::isfinite(cell.total_delta_v_mps) || !std::isfinite(cell.departure_c3_m2_s2)) {
+            if (!std::isfinite(cell.total_delta_v_mps) || !std::isfinite(cell.departure_c3_m2_s2) ||
+                !std::isfinite(cell.departure_delta_v_mps) || !std::isfinite(cell.arrival_delta_v_mps)) {
                 cell.diagnostic = "Computed porkchop metrics are non-finite.";
+                cell.success=false;
                 completed.fetch_add(1, std::memory_order_relaxed);
                 continue;
             }

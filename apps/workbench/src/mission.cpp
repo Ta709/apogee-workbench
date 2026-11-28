@@ -278,6 +278,7 @@ MissionRunResult executeMission(const Mission& mission) {
     run.trace = std::move(coreResult.segment_trace);
     for (const auto& [k,v] : coreResult.targeter_diagnostics) run.targeterDiagnostics += k + ":" + v + " ";
     for (const auto& h : coreResult.targeter_history) run.targeterHistory.push_back({h.segment_id, h.iteration, h.variable_value, h.residual});
+    for (const auto& r : coreResult.segment_sample_ranges) run.segmentRanges.push_back({r.segment_id, r.first_sample, r.sample_count});
     return run;
 }
 

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "metadata": {
     "name": "Voyager-Style Outer Planet Tour",
-    "description": "Multi-segment heliocentric Earth departure, Jupiter gravity-assist impulse, and Saturn encounter leg. Best viewed in Heliocentric Ecliptic frame with Planetary Orbits enabled."
+    "description": "Multi-segment heliocentric Earth-departure trajectory, Jupiter gravity-assist impulse, and Saturn cruise leg. Best viewed in Heliocentric Ecliptic (Sun) frame with Planetary Orbits enabled."
   },
   "segments": [
     {
@@ -21,7 +21,7 @@
         ],
         "velocity_mps": [
           0.0,
-          35000.0,
+          38600.0,
           0.0
         ],
         "mass_kg": 825.0
@@ -34,7 +34,7 @@
         "Initial State-1"
       ],
       "type": "propagation",
-      "duration_seconds": 52000000.0,
+      "duration_seconds": 56000000.0,
       "dynamics_id": "point_mass/Sun"
     },
     {
@@ -45,9 +45,9 @@
       ],
       "type": "impulsive_maneuver",
       "delta_v_mps": [
-        0.0,
-        4500.0,
-        800.0
+        -1200.0,
+        5200.0,
+        600.0
       ],
       "delta_v_frame": "J2000",
       "specific_impulse_seconds": 300.0
@@ -59,7 +59,7 @@
         "Impulse-3"
       ],
       "type": "propagation",
-      "duration_seconds": 70000000.0,
+      "duration_seconds": 72000000.0,
       "dynamics_id": "point_mass/Sun"
     }
   ],

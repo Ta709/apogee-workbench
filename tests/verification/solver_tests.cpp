@@ -1,5 +1,8 @@
 #include <apogee/solvers/differential_corrector.hpp>
 #include <apogee/solvers/lambert.hpp>
+#include <apogee/solvers/porkchop.hpp>
+#include <apogee/astro/ephemeris.hpp>
+#include <apogee/astro/constants.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -56,4 +59,30 @@ TEST_CASE("Differential corrector converges to a bounded nonlinear root", "[solv
     CHECK(result.best_variables.front() == Catch::Approx(2.0).margin(1.0e-9));
     CHECK(result.scaled_residual_norm <= options.residual_tolerance);
     CHECK(result.history.size() >= 2);
+}
+
+
+TEST_CASE("porkchop grid handles degenerate/near-180 cases without crash", "[solvers][porkchop]") {
+    using namespace apogee;
+    solvers::PorkchopRequest req;
+    req.central_body_mu_m3_s2 = astro::BodyCatalog::get("Sun").gm_m3ps2.value();
+    astro::LowPrecisionAnalyticEphemeris eph;
+    req.departure_body = {"Earth", [eph](const astro::Epoch& e)->solvers::BodyStateEvaluation{
+        try{ return {eph.state("Earth","Sun",e).state,{}}; } catch(const std::exception& ex){ return {std::nullopt, ex.what()}; }
+    }};
+    req.arrival_body = {"Mars", [eph](const astro::Epoch& e)->solvers::BodyStateEvaluation{
+        try{ return {eph.state("Mars","Sun",e).state,{}}; } catch(const std::exception& ex){ return {std::nullopt, ex.what()}; }
+    }};
+    for(int i=0;i<12;++i) req.departure_epochs.push_back(astro::Epoch{(double)i*86400.0*20.0});
+    for(int j=0;j<12;++j) req.arrival_epochs.push_back(astro::Epoch{(100.0 + j*20.0)*86400.0}); // includes short/awkward TOFs
+    auto res = solvers::evaluate_porkchop(req);
+    CHECK(res.cells.size() == 144);
+    for(const auto& c : res.cells){
+        CHECK(std::isfinite(c.time_of_flight_s));
+        if(c.success){
+            CHECK(std::isfinite(c.total_delta_v_mps));
+            CHECK(std::isfinite(c.departure_c3_m2_s2));
+            CHECK(c.total_delta_v_mps >= 0.0);
+        }
+    }
 }

@@ -95,6 +95,12 @@ struct TargeterIterationRecord final {
     double residual{0.0};
 };
 
+struct SegmentSampleRange final {
+    std::string segment_id;
+    std::size_t first_sample{0};
+    std::size_t sample_count{0};
+};
+
 struct MissionExecutionResult final {
     std::vector<CartesianState> samples;
     std::vector<EventRecord> events;
@@ -102,6 +108,7 @@ struct MissionExecutionResult final {
     std::vector<std::string> segment_trace;
     std::map<std::string, std::string> targeter_diagnostics;
     std::vector<TargeterIterationRecord> targeter_history;
+    std::vector<SegmentSampleRange> segment_sample_ranges;
 };
 
 struct Mission final {

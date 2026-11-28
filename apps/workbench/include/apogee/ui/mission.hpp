@@ -98,6 +98,12 @@ struct TargeterIterationRecord {
     double residual{0.0};
 };
 
+struct SegmentSampleRange {
+    std::string segmentId;
+    std::size_t firstSample{0};
+    std::size_t sampleCount{0};
+};
+
 struct MissionRunResult {
     std::vector<apogee::astro::CartesianState> samples;
     std::vector<apogee::astro::EventRecord> events;
@@ -105,6 +111,7 @@ struct MissionRunResult {
     std::vector<std::string> trace;
     std::string targeterDiagnostics;
     std::vector<TargeterIterationRecord> targeterHistory;
+    std::vector<SegmentSampleRange> segmentRanges;
 };
 
 [[nodiscard]] Segment makeSegment(SegmentPayload payload, std::size_t ordinal);

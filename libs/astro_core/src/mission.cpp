@@ -484,38 +484,40 @@ MissionExecutionResult Mission::execute(const MissionRunOptions& options) const 
         return propagated.samples.back();
     };
 
+    auto addSample = [&](const CartesianState& s) {
+        if (!result.samples.empty() && same_state_domain(s, result.samples.back())) return;
+        result.samples.push_back(s);
+    };
     std::optional<CartesianState> current;
     for (const auto& id : topological_order()) {
         const auto& segment = *by_id.at(id);
         result.segment_trace.push_back(id);
+        std::size_t rangeStart = result.samples.size();
         if (const auto* initial = std::get_if<InitialStateSegment>(&segment.payload)) {
             current = initial->state;
-            result.samples.push_back(*current);
+            addSample(*current);
+            result.segment_sample_ranges.push_back({id, rangeStart, result.samples.size()-rangeStart});
             continue;
         }
         if (!current) throw std::runtime_error("mission execution missing current state before segment " + id);
         if (const auto* propagation = std::get_if<PropagationSegment>(&segment.payload)) {
-            const auto before = current->epoch.tdb_seconds;
             current = propagate_state(id, *current, *propagation);
             result.events.push_back({id+":end", current->epoch, *current, 0.0});
-            if (propagation->dynamics_id.find("cr3bp") != std::string::npos) {
-                result.events.push_back({id+":cr3bp_synodic", current->epoch, *current, 0.0});
-            }
-            (void)before;
+            if (propagation->dynamics_id.find("cr3bp") != std::string::npos) result.events.push_back({id+":cr3bp_synodic", current->epoch, *current, 0.0});
+            result.segment_sample_ranges.push_back({id, rangeStart, result.samples.size()-rangeStart});
             continue;
         }
         if (const auto* impulse = std::get_if<ImpulsiveManeuverSegment>(&segment.payload)) {
             current = apply_impulsive_maneuver(*current, *impulse);
-            result.samples.push_back(*current);
+            addSample(*current);
+            result.segment_sample_ranges.push_back({id, rangeStart, result.samples.size()-rangeStart});
             continue;
         }
         if (const auto* burn = std::get_if<FiniteBurnSegment>(&segment.payload)) {
             DynamicsModel dynamics = factory("point_mass/" + current->center, *current);
             const Eigen::Vector3d direction = burn->direction_body_unit.normalized();
             const auto thrust = std::make_shared<ConstantThrust>(burn->thrust, direction, burn->specific_impulse);
-            auto forces = dynamics.force_models();
-            forces.push_back(thrust);
-            dynamics = DynamicsModel(std::move(forces));
+            auto forces = dynamics.force_models(); forces.push_back(thrust); dynamics = DynamicsModel(std::move(forces));
             IntegratorSettings settings = options.integrator;
             if (settings.initial_step_seconds <= 0.0) settings.initial_step_seconds = std::min(10.0, burn->duration.value() / 20.0);
             settings.maximum_step_seconds = std::min(settings.maximum_step_seconds, std::max(1.0, burn->duration.value() / 10.0));
@@ -526,17 +528,16 @@ MissionExecutionResult Mission::execute(const MissionRunOptions& options) const 
             result.statistics.accepted_steps += propagated.statistics.accepted_steps;
             result.statistics.rejected_steps += propagated.statistics.rejected_steps;
             result.statistics.derivative_evaluations += propagated.statistics.derivative_evaluations;
-            for (std::size_t i = 0; i < propagated.samples.size(); ++i) {
-                if (!result.samples.empty() && i == 0 && same_state_domain(propagated.samples[i], result.samples.back())) continue;
-                result.samples.push_back(propagated.samples[i]);
-            }
+            for (std::size_t i = 0; i < propagated.samples.size(); ++i) { if (i==0) { addSample(propagated.samples[i]); } else addSample(propagated.samples[i]); }
             if (propagated.samples.empty()) throw std::runtime_error("finite burn produced no samples");
             current = propagated.samples.back();
+            result.segment_sample_ranges.push_back({id, rangeStart, result.samples.size()-rangeStart});
             continue;
         }
         if (const auto* targeter = std::get_if<TargeterSegment>(&segment.payload)) {
             if (!options.solve_targeters) {
                 result.targeter_diagnostics[id] = "skipped";
+                result.segment_sample_ranges.push_back({id, rangeStart, 0});
                 continue;
             }
             // Simple one-variable secant/Newton correction over the immediately preceding

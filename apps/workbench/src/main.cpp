@@ -18,6 +18,8 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <cstdio>
 #include <cstdio>
 #include <filesystem>
 #include <future>
@@ -25,6 +27,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <mutex>
 #include <array>
 #include <random>
 
@@ -53,6 +56,7 @@ struct PorkchopState {
     int depN=24, arrN=24; double dep0=0, depSpan=200, arr0=120, arrSpan=320;
     std::vector<float> heat; float minDV=0, maxDV=0;
     int selDep=-1, selArr=-1;
+    std::mutex mtx;
 };
 struct AppState {
     apogee::ui::Mission mission;
@@ -64,18 +68,21 @@ struct AppState {
     AsyncMission run; PorkchopState pork;
     std::vector<double> plotT, plotR, plotV, plotMass;
     ViewCamera camera; RenderState render;
+    struct SceneLabel { Eigen::Vector3f pos=Eigen::Vector3f::Zero(); std::string text; ImVec4 color=ImVec4(1,1,1,1); };
     std::vector<GpuLine> scene;
     std::vector<GpuMesh> meshes;
     std::vector<GpuRing> rings;
+    std::vector<SceneLabel> labels;
     std::vector<std::string> console;
     float timelineT = 0.0f; // seconds since t0
     bool timelinePlaying = false;
     float timelineSpeed = 60.0f;
     int viewFrame = 0; // 0 J2000 ECI,1 Heliocentric Ecliptic,2 Earth-Moon Rotating,3 ECEF
     int focusTarget = 0; // 0 Auto/SC,1 Earth,2 Moon,3 Sun,4 Mars,5 Jupiter,6 Saturn
-    int showMode = 0; // 0 All,1 Selected,2 Planetary Orbits only? use flags
     bool showPlanetOrbits = true;
     bool showAllSegments = true;
+    bool showLabels = true;
+    bool showGridAxes = true;
     Eigen::Vector3f focusPos = Eigen::Vector3f::Zero();
     bool hasFocusPos = false;
 };
@@ -385,166 +392,185 @@ static Eigen::Vector3d heliocentricToFrame(const Eigen::Vector3d& pHelio, const 
 }
 
 void buildScene(AppState& app){
-    app.scene.clear();
-    app.meshes.clear();
-    app.rings.clear();
-    // starfield
+    app.scene.clear(); app.meshes.clear(); app.rings.clear(); app.labels.clear();
+
+    // Starfield
     {
-        GpuLine stars{{}, ImVec4(0.9f,0.95f,1.0f,0.85f), 1.0f, GL_POINTS};
-        std::mt19937 rng(42); std::uniform_real_distribution<float> d(-1.0f,1.0f); std::uniform_real_distribution<float> c(0.0f,1.0f);
-        for(int i=0;i<1800;++i){
-            Eigen::Vector3f p(d(rng),d(rng),d(rng)); if(p.norm()<1e-3f) continue; p=p.normalized()*18.0f;
-            float tint=c(rng);
-            // color encoded by packing into position? No, keep white; draw as points
-            stars.v.insert(stars.v.end(), {p.x(),p.y(),p.z()});
-        }
+        GpuLine stars{{}, ImVec4(0.85f,0.90f,1.0f,0.70f), 1.0f, GL_POINTS};
+        std::mt19937 rng(42); std::uniform_real_distribution<float> d(-1.0f,1.0f);
+        for(int i=0;i<2200;++i){ Eigen::Vector3f p(d(rng),d(rng),d(rng)); if(p.norm()<1e-3f) continue; p=p.normalized()*18.0f; stars.v.insert(stars.v.end(), {p.x(),p.y(),p.z()}); }
         app.scene.push_back(std::move(stars));
     }
 
     astro::LowPrecisionAnalyticEphemeris eph;
     double epoch = 0.0;
     if(app.run.result && !app.run.result->samples.empty()) epoch = app.run.result->samples.front().epoch.tdb_seconds;
-    else epoch = app.mission.segments.empty()?0.0:0.0;
     FrameContext fc; fc.viewFrame=app.viewFrame; fc.epochTdb=epoch;
-    try{
-        auto es = eph.state("Earth","Sun",astro::Epoch{epoch});
-        fc.earthPosHelio = es.state.position_m; fc.earthVelHelio = es.state.velocity_mps;
-        auto ms = eph.state("Moon","Earth",astro::Epoch{epoch});
-        fc.moonPosEarth = ms.state.position_m;
-    } catch(...) {}
-    // ECEF rotation approx from epoch (ignore precession/nutation for viz)
-    double theta = 7.2921150e-5 * epoch;
-    fc.R_eci_to_ecef = rotZ(theta);
+    try{ auto es=eph.state("Earth","Sun",astro::Epoch{epoch}); fc.earthPosHelio=es.state.position_m; auto ms=eph.state("Moon","Earth",astro::Epoch{epoch}); fc.moonPosEarth=ms.state.position_m; } catch(...) {}
+    fc.R_eci_to_ecef = rotZ(7.2921150e-5 * epoch);
 
-    // trajectory samples in frame
-    std::vector<Eigen::Vector3d> trajPts;
+    const int vf = std::clamp(app.viewFrame, 0, 3);
+    fc.viewFrame = vf;
+    const bool heliocentric = (vf == 1);
+    constexpr double obliq = 23.43928 * 3.14159265358979323846 / 180.0;
+    const Eigen::Matrix3d eclToEq = rotX(obliq);
+    auto sampleToHelio = [&](const astro::CartesianState& sp)->Eigen::Vector3d {
+        if(sp.position_m.norm() > 2.0e9) return eclToEq.transpose() * sp.position_m;
+        return (eclToEq.transpose() * sp.position_m) + fc.earthPosHelio;
+    };
+    auto pointToFrame = [&](const Eigen::Vector3d& pHelio)->Eigen::Vector3d { return heliocentric ? pHelio : heliocentricToFrame(pHelio, fc); };
+
+    std::vector<Eigen::Vector3d> trajF; std::vector<int> trajSeg;
+    std::vector<std::string> segTypes; for(const auto& seg : app.mission.segments) segTypes.push_back(segmentType(seg.payload));
+    std::unordered_map<std::string,int> segIndexById;
+    for(int i=0;i<(int)app.mission.segments.size();++i) segIndexById[app.mission.segments[i].id]=i;
     if(app.run.result && !app.run.result->samples.empty()){
-        const auto& samples=app.run.result->samples;
-        for(const auto& sp:samples){
-            constexpr double obliq = 23.43928 * 3.14159265358979323846 / 180.0;
-            Eigen::Matrix3d eclToEq = rotX(obliq);
-            Eigen::Vector3d pHelio;
-            // Heuristic: if radius from origin is > 2e9m, treat as heliocentric/J2000 Sun-centered already.
-            if(sp.position_m.norm() > 2.0e9) {
-                pHelio = eclToEq.transpose() * sp.position_m; // J2000 equatorial -> ecliptic-ish heliocentric
-            } else {
-                pHelio = (eclToEq.transpose()*sp.position_m) + fc.earthPosHelio;
-            }
-            if(fc.viewFrame==1) trajPts.push_back(pHelio);
-            else trajPts.push_back(heliocentricToFrame(pHelio, fc));
+        const auto& samples = app.run.result->samples;
+        std::vector<int> segForSample(samples.size(), -1);
+        for(const auto& r : app.run.result->segmentRanges){
+            int mi = -1; auto it = segIndexById.find(r.segmentId); if(it!=segIndexById.end()) mi=it->second;
+            for(size_t k=0; k<r.sampleCount && (r.firstSample+k)<samples.size(); ++k) segForSample[r.firstSample+k] = mi;
+        }
+        int last=-1; for(size_t i=0;i<segForSample.size();++i){ if(segForSample[i]>=0) last=segForSample[i]; else segForSample[i]=last; }
+        for(size_t i=0;i<samples.size();++i){ trajF.push_back(pointToFrame(sampleToHelio(samples[i]))); trajSeg.push_back(segForSample[i]); }
+    }
+
+    auto segColor = [&](int si)->ImVec4 {
+        std::string t = (si>=0 && si<(int)segTypes.size()) ? segTypes[si] : "";
+        if(t=="initial_state") return ImVec4(0.60f,0.68f,0.78f,1.0f);
+        if(t=="impulsive_maneuver") return ImVec4(1.0f,0.23f,0.60f,1.0f);
+        if(t=="finite_burn") return ImVec4(1.0f,0.55f,0.15f,1.0f);
+        if(t=="targeter") return ImVec4(0.95f,0.85f,0.25f,1.0f);
+        return (si%2==0) ? ImVec4(0.13f,1.0f,0.53f,1.0f) : ImVec4(0.22f,0.74f,0.97f,1.0f);
+    };
+
+    double scale=1.0;
+    for(const auto& p:trajF) scale=std::max(scale,p.norm());
+    // Only include bodies visible in the current frame for scaling
+    std::vector<std::string> scaleBodies = heliocentric
+        ? std::vector<std::string>{"Sun","Mercury","Venus","Earth","Mars","Jupiter","Saturn"}
+        : std::vector<std::string>{"Earth","Moon"};
+    for(const auto& b:scaleBodies){
+        try{
+            Eigen::Vector3d ph = (b=="Moon") ? (fc.earthPosHelio + eclToEq.transpose()*fc.moonPosEarth) : eph.state(b,"Sun",astro::Epoch{epoch}).state.position_m;
+            scale=std::max(scale, pointToFrame(ph).norm());
+        }catch(...){}
+    }
+    if(heliocentric) scale=std::max(scale, 10.5*149597870700.0);
+    else scale=std::max(scale, 4.5e8); // Moon orbit + margin
+    // For Earth-centered frames with a local trajectory, don't let AU-scale outliers dominate
+    if(!heliocentric && !trajF.empty()){
+        double trajMax=0; for(const auto& p:trajF) trajMax=std::max(trajMax,p.norm());
+        const bool wantMoon = (app.viewFrame==2) || (app.focusTarget==2) || (trajMax >= 2.0e8);
+        if(trajMax < 2.0e9 && !wantMoon) scale = std::max(trajMax, 1.5e7); // local Earth view
+        else if(trajMax < 2.0e9 && wantMoon) scale = std::max(scale, 4.5e8); // include Moon
+        else scale = std::max(scale, trajMax*1.2);
+    }
+    double inv = 1.0/(scale*1.15);
+    auto M=[&](const Eigen::Vector3d& p){ Eigen::Vector3d q=p*inv; return Eigen::Vector3f((float)q.x(),(float)q.y(),(float)q.z()); };
+
+    if(app.showGridAxes){
+        if(heliocentric){
+            GpuLine grid{{}, ImVec4(0.20f,0.24f,0.32f,0.20f), 1.0f, GL_LINES};
+            float g = (float)(6.0*149597870700.0*inv);
+            for(int i=-6;i<=6;++i){ float t=i*g/6.0f; pushLine(grid,{-g,t,0},{g,t,0}); pushLine(grid,{t,-g,0},{t,g,0}); }
+            app.scene.push_back(std::move(grid));
+            float a=g*0.22f; GpuLine ax{{}, ImVec4(1,1,1,0.75f), 2.0f, GL_LINES}; pushLine(ax,{0,0,0},{a,0,0}); pushLine(ax,{0,0,0},{0,a,0}); pushLine(ax,{0,0,0},{0,0,a}); app.scene.push_back(std::move(ax));
+            if(app.showLabels){ app.labels.push_back({{a,0,0},"X",ImVec4(1,0.45f,0.45f,1)}); app.labels.push_back({{0,a,0},"Y",ImVec4(0.45f,1,0.45f,1)}); app.labels.push_back({{0,0,a},"Z",ImVec4(0.55f,0.75f,1,1)}); }
+        } else {
+            float a=(float)(1.8e7*inv); GpuLine ax{{}, ImVec4(1,1,1,0.85f), 2.2f, GL_LINES}; pushLine(ax,{0,0,0},{a,0,0}); pushLine(ax,{0,0,0},{0,a,0}); pushLine(ax,{0,0,0},{0,0,a}); app.scene.push_back(std::move(ax));
+            if(app.showLabels){ app.labels.push_back({{a,0,0},"X",ImVec4(1,0.45f,0.45f,1)}); app.labels.push_back({{0,a,0},"Y",ImVec4(0.45f,1,0.45f,1)}); app.labels.push_back({{0,0,a},"Z",ImVec4(0.55f,0.75f,1,1)}); }
         }
     }
 
-    // compute scale
-    double scale=1.0;
-    for(const auto& p:trajPts) scale=std::max(scale,p.norm());
-    // include planet distances
-    std::vector<std::string> bodies={"Sun","Mercury","Venus","Earth","Moon","Mars","Jupiter","Saturn"};
-    for(const auto& b:bodies){
-        try{
-            auto st = eph.state(b,"Sun",astro::Epoch{epoch});
-            auto pF = heliocentricToFrame(st.state.position_m, fc);
-            scale=std::max(scale,pF.norm());
-        } catch(...) {}
+    if(app.showPlanetOrbits){
+        if(heliocentric){
+            struct O { const char* n; double au; ImVec4 c; }; std::vector<O> orbs={{"Mercury",0.387,{0.55f,0.55f,0.58f,0.18f}},{"Venus",0.723,{0.75f,0.68f,0.50f,0.16f}},{"Earth",1.0,{0.35f,0.55f,1.0f,0.22f}},{"Mars",1.524,{0.90f,0.45f,0.30f,0.18f}},{"Jupiter",5.203,{0.85f,0.72f,0.55f,0.16f}},{"Saturn",9.537,{0.90f,0.82f,0.60f,0.16f}}};
+            for(const auto& o:orbs){ GpuLine ln{{},o.c,1.0f,GL_LINE_LOOP}; for(int i=0;i<256;++i){ double th=2.0*M_PI*i/256.0; Eigen::Vector3d pv(o.au*149597870700.0*std::cos(th), o.au*149597870700.0*std::sin(th), 0.0); auto v=M(pv); ln.v.insert(ln.v.end(),{v.x(),v.y(),v.z()}); } app.scene.push_back(std::move(ln)); }
+        } else {
+            GpuLine mOrbit{{}, ImVec4(0.75f,0.75f,0.80f,0.22f), 1.2f, GL_LINE_LOOP};
+            double rMoon=384400000.0;
+            for(int i=0;i<220;++i){ double th=2.0*M_PI*i/220.0; Eigen::Vector3d pEarth(rMoon*std::cos(th), rMoon*std::sin(th), 0.0); Eigen::Vector3d pHelio = (eclToEq.transpose()*pEarth) + fc.earthPosHelio; Eigen::Vector3d pF = heliocentricToFrame(pHelio, fc); auto v=M(pF); mOrbit.v.insert(mOrbit.v.end(),{v.x(),v.y(),v.z()}); }
+            app.scene.push_back(std::move(mOrbit));
+        }
     }
-    if(fc.viewFrame==1) scale=std::max(scale, 5.2*astro::astronomical_unit_m);
-    else scale=std::max(scale, 7.0e6);
-    double inv = 1.0/(scale*1.1);
-    auto M=[&](const Eigen::Vector3d& p){ Eigen::Vector3d q=p*inv; return Eigen::Vector3f((float)q.x(),(float)q.y(),(float)q.z()); };
 
-    // planets
     auto addBody=[&](const std::string& name,int kind,ImVec4 col){
         try{
+            if(!heliocentric && !(name=="Earth"||name=="Moon")) return;
             const auto& bc = astro::BodyCatalog::get(name);
-            auto st = eph.state(name,"Sun",astro::Epoch{epoch});
-            Eigen::Vector3f pos = M(heliocentricToFrame(st.state.position_m, fc));
-            float r = (float)(bc.equatorial_radius_m.value()*inv);
-            r = std::max(r, 0.003f);
+            Eigen::Vector3d pHelio = (name=="Moon") ? (fc.earthPosHelio + eclToEq.transpose()*fc.moonPosEarth) : eph.state(name,"Sun",astro::Epoch{epoch}).state.position_m;
+            Eigen::Vector3f pos = M(pointToFrame(pHelio));
+            float rPhys = (float)(bc.equatorial_radius_m.value()*inv);
+            float r=rPhys;
+            if(heliocentric){ double auScale=(149597870700.0*inv); r = (name=="Sun") ? (float)std::max<double>(rPhys, auScale*0.03) : (float)std::max<double>(rPhys*8.0, auScale*0.008); }
+            else { if(name=="Earth") r=(float)std::max<double>(rPhys,0.006); if(name=="Moon") r=(float)std::max<double>(rPhys,0.0025); }
+            r=std::max(r,0.003f);
             GpuMesh m; m.kind=kind; m.color=col; m.radius=r;
-            m.model=Eigen::Matrix4f::Identity(); m.model(0,0)=r;m.model(1,1)=r;m.model(2,2)=r;
-            m.model(0,3)=pos.x(); m.model(1,3)=pos.y(); m.model(2,3)=pos.z();
-            // axial tilt around X for display simplicity
-            float tilt=(float)bc.axial_tilt_rad;
-            Eigen::Matrix4f rot=Eigen::Matrix4f::Identity();
-            float c=std::cos(tilt),s=std::sin(tilt);
-            rot(1,1)=c;rot(1,2)=-s;rot(2,1)=s;rot(2,2)=c;
+            float tilt=(float)bc.axial_tilt_rad; Eigen::Matrix4f rot=Eigen::Matrix4f::Identity(); float ct=std::cos(tilt),stt=std::sin(tilt); rot(1,1)=ct;rot(1,2)=-stt;rot(2,1)=stt;rot(2,2)=ct;
             Eigen::Matrix4f sm=Eigen::Matrix4f::Identity(); sm(0,0)=r;sm(1,1)=r;sm(2,2)=r;
-            m.model = Eigen::Matrix4f::Identity();
-            m.model(0,3)=pos.x(); m.model(1,3)=pos.y(); m.model(2,3)=pos.z();
-            m.model.block<3,3>(0,0)=rot.block<3,3>(0,0)*sm.block<3,3>(0,0);
+            m.model=Eigen::Matrix4f::Identity(); m.model(0,3)=pos.x(); m.model(1,3)=pos.y(); m.model(2,3)=pos.z(); m.model.block<3,3>(0,0)=rot.block<3,3>(0,0)*sm.block<3,3>(0,0);
             app.meshes.push_back(m);
-            // Saturn rings
-            if(name=="Saturn"){
-                GpuRing rg; rg.model=m.model; float innerR=r*1.2f, outerR=r*2.3f;
-                // ring mesh is unit inner 1 outer 2 in XY, scale to actual radii
-                Eigen::Matrix4f rm=Eigen::Matrix4f::Identity(); rm(0,0)=innerR; rm(1,1)=innerR; rm(2,2)=1.0f;
-                rg.model = m.model * rm;
-                rg.alpha=0.75f; app.rings.push_back(rg);
-            }
+            if(name=="Saturn" && heliocentric){ GpuRing rg; Eigen::Matrix4f rm=Eigen::Matrix4f::Identity(); float innerR=r*1.2f; rm(0,0)=innerR;rm(1,1)=innerR;rm(2,2)=1.0f; rg.model=m.model*rm; rg.alpha=0.75f; app.rings.push_back(rg); }
+            if(app.showLabels){ std::string lab=name; for(auto& ch:lab) ch=(char)toupper((unsigned char)ch); app.labels.push_back({pos + Eigen::Vector3f(0,0,r*1.6f), lab, col}); }
         } catch(...) {}
     };
-    addBody("Sun",3,ImVec4(1,0.9f,0.5f,1));
-    addBody("Mercury",7,ImVec4(0.6f,0.6f,0.6f,1));
-    addBody("Venus",7,ImVec4(0.85f,0.75f,0.55f,1));
-    addBody("Earth",1,ImVec4(0.2f,0.45f,0.9f,1));
-    addBody("Moon",2,ImVec4(0.7f,0.7f,0.7f,1));
-    addBody("Mars",4,ImVec4(0.8f,0.35f,0.2f,1));
-    addBody("Jupiter",5,ImVec4(0.85f,0.7f,0.55f,1));
-    addBody("Saturn",6,ImVec4(0.9f,0.8f,0.55f,1));
 
-    // focus position
-    app.hasFocusPos=false;
-    if(app.focusTarget==0){
-        if(!trajPts.empty()){ app.focusPos = M(trajPts.back()); app.hasFocusPos=true; }
+    if(heliocentric){
+        addBody("Sun",3,ImVec4(1.0f,0.92f,0.55f,1)); addBody("Mercury",7,ImVec4(0.65f,0.65f,0.67f,1)); addBody("Venus",7,ImVec4(0.88f,0.78f,0.58f,1));
+        addBody("Earth",1,ImVec4(0.25f,0.50f,0.95f,1)); addBody("Mars",4,ImVec4(0.86f,0.38f,0.24f,1)); addBody("Jupiter",5,ImVec4(0.88f,0.74f,0.58f,1)); addBody("Saturn",6,ImVec4(0.92f,0.83f,0.60f,1));
     } else {
-        const char* names[]={"","Earth","Moon","Sun","Mars","Jupiter","Saturn"};
-        std::string n=names[app.focusTarget];
-        try{ auto st=eph.state(n,"Sun",astro::Epoch{epoch}); app.focusPos=M(heliocentricToFrame(st.state.position_m,fc)); app.hasFocusPos=true; }catch(...){}
+        addBody("Earth",1,ImVec4(0.25f,0.50f,0.95f,1)); addBody("Moon",2,ImVec4(0.76f,0.76f,0.78f,1));
     }
 
-    // planetary orbits
-    if(app.showPlanetOrbits){
-        auto addOrbit=[&](const std::string& name, ImVec4 col){
-            try{
-                GpuLine orb{{},col,1.0f,GL_LINE_LOOP};
-                for(int i=0;i<180;++i){
-                    double t = epoch + (double)i/180.0 * 365.25*86400.0 * (name=="Mercury"?0.24:name=="Venus"?0.62:name=="Earth"?1.0:name=="Mars"?1.88:name=="Jupiter"?11.86:name=="Saturn"?29.45:27.3/365.25);
-                    auto st = (name=="Moon") ? eph.state("Moon","Sun",astro::Epoch{t}) : eph.state(name,"Sun",astro::Epoch{t});
-                    auto p=M(heliocentricToFrame(st.state.position_m,fc));
-                    orb.v.insert(orb.v.end(),{p.x(),p.y(),p.z()});
-                }
-                app.scene.push_back(orb);
-            } catch(...) {}
-        };
-        if(fc.viewFrame==1){ addOrbit("Mercury",ImVec4(0.4f,0.4f,0.45f,0.3f)); addOrbit("Venus",ImVec4(0.6f,0.55f,0.4f,0.3f)); addOrbit("Earth",ImVec4(0.3f,0.5f,0.8f,0.35f)); addOrbit("Mars",ImVec4(0.7f,0.35f,0.25f,0.3f)); addOrbit("Jupiter",ImVec4(0.7f,0.6f,0.45f,0.25f)); addOrbit("Saturn",ImVec4(0.75f,0.68f,0.45f,0.25f)); }
-        addOrbit("Moon",ImVec4(0.7f,0.7f,0.8f,0.25f));
+    if(trajF.size()>=2){
+        bool selectedOnly = !app.showAllSegments;
+        int sel = app.selectedSegment;
+        int prevBoundary=-999;
+        for(size_t i=1;i<trajF.size();++i){
+            int si = trajSeg[i];
+            if(selectedOnly && si!=sel) continue;
+            ImVec4 c = segColor(si);
+            Eigen::Vector3f a=M(trajF[i-1]), b=M(trajF[i]);
+            ImVec4 gc=c; gc.w=0.16f; GpuLine g{{a.x(),a.y(),a.z(), b.x(),b.y(),b.z()}, gc, 6.0f, GL_LINES}; app.scene.push_back(g);
+            GpuLine seg{{a.x(),a.y(),a.z(), b.x(),b.y(),b.z()}, c, 2.6f, GL_LINES}; app.scene.push_back(seg);
+            if(app.showLabels && si!=prevBoundary && si>=0){ app.labels.push_back({b, "S"+std::to_string(si+1), c}); prevBoundary=si; }
+        }
+        if(app.showLabels){ app.labels.push_back({M(trajF.front()), "START", ImVec4(0.82f,0.90f,1.0f,0.95f)}); app.labels.push_back({M(trajF.back()), "SC", ImVec4(0.20f,1.0f,0.90f,1.0f)}); }
     }
 
-    // trajectory
-    if(!trajPts.empty()){
-        GpuLine traj{{}, ImVec4(0.133f,1.0f,0.533f,1.0f), 2.8f, GL_LINE_STRIP};
-        for(const auto& p:trajPts){ auto q=M(p); traj.v.insert(traj.v.end(),{q.x(),q.y(),q.z()}); }
-        // glow pass as second line
-        GpuLine glow{{}, ImVec4(0.133f,1.0f,0.533f,0.25f), 6.0f, GL_LINE_STRIP}; glow.v=traj.v;
-        app.scene.push_back(glow);
-        app.scene.push_back(traj);
-
-        auto cross=[&](const Eigen::Vector3d& pos,float sz,ImVec4 col){ auto p=M(pos); GpuLine g{{},col,1.8f,GL_LINES}; pushLine(g,p+Eigen::Vector3f(-sz,0,0),p+Eigen::Vector3f(sz,0,0)); pushLine(g,p+Eigen::Vector3f(0,-sz,0),p+Eigen::Vector3f(0,sz,0)); pushLine(g,p+Eigen::Vector3f(0,0,-sz),p+Eigen::Vector3f(0,0,sz)); app.scene.push_back(g); };
-        cross(trajPts.front(),0.03f,ImVec4(0.2f,1.0f,0.4f,1));
-        cross(trajPts.back(),0.03f,ImVec4(1.0f,0.4f,0.2f,1));
+    app.hasFocusPos=false;
+    auto focusAllowed = [&](const std::string& n)->bool{
+        if(heliocentric) return n=="Sun"||n=="Mercury"||n=="Venus"||n=="Earth"||n=="Mars"||n=="Jupiter"||n=="Saturn";
+        return n=="Earth"||n=="Moon";
+    };
+    if(app.focusTarget==0){ if(!trajF.empty()){ app.focusPos=M(trajF.back()); app.hasFocusPos=true; } }
+    else {
+        const char* names[]={"","Earth","Moon","Sun","Mars","Jupiter","Saturn"}; std::string n=names[app.focusTarget];
+        if(focusAllowed(n)){
+            try{ Eigen::Vector3d pHelio = (n=="Moon") ? (fc.earthPosHelio + eclToEq.transpose()*fc.moonPosEarth) : eph.state(n,"Sun",astro::Epoch{epoch}).state.position_m; app.focusPos=M(pointToFrame(pHelio)); app.hasFocusPos=true; } catch(...) {}
+        } else if(!trajF.empty()) { app.focusPos=M(trajF.back()); app.hasFocusPos=true; }
     }
-
-    // coordinate triad at origin
-    {
-        float ssz=(float)(scale*inv*0.08);
-        GpuLine ax{{}, ImVec4(1,1,1,1), 2.0f, GL_LINES};
-        pushLine(ax,{0,0,0},{ssz,0,0}); pushLine(ax,{0,0,0},{0,ssz,0}); pushLine(ax,{0,0,0},{0,0,ssz});
-        app.scene.push_back(ax);
-    }
+    if(!app.hasFocusPos && !trajF.empty()){ app.focusPos=M(trajF.back()); app.hasFocusPos=true; }
 }
 
+static void autoSelectFrameForMission(AppState& app){
+    for(const auto& seg : app.mission.segments){
+        if(const auto* init = std::get_if<InitialState>(&seg.payload)){
+            std::string c = init->center; std::string f = init->frame;
+            for(auto& ch:c) ch=(char)std::tolower((unsigned char)ch);
+            for(auto& ch:f) ch=(char)std::tolower((unsigned char)ch);
+            if(c=="sun" || f.find("heliocentric")!=std::string::npos) app.viewFrame=1;
+            else if(f.find("earthmoonsynodic")!=std::string::npos || c.find("bary")!=std::string::npos || c.find("cr3bp")!=std::string::npos) app.viewFrame=2;
+            else if(f.find("earthfixed")!=std::string::npos || f.find("ecef")!=std::string::npos) app.viewFrame=3;
+            else app.viewFrame=0;
+            return;
+        }
+    }
+}
 void startRun(AppState& app){
     if(app.run.running.load()) return;
+    autoSelectFrameForMission(app);
     app.run.error.clear(); app.run.result.reset(); app.run.running.store(true);
     apogee::ui::Mission mc = app.mission;
     app.run.future = std::async(std::launch::async,[mc]() mutable { return executeMission(mc); });
@@ -558,9 +584,15 @@ void pollRun(AppState& app){
         app.status="Run complete: "+std::to_string(app.run.result->samples.size())+" samples, "+std::to_string(app.run.result->statistics.accepted_steps)+" accepted steps."; app.statusError=false;
         app.console.push_back(app.status);
         app.plotT.clear(); app.plotR.clear(); app.plotV.clear(); app.plotMass.clear();
-        const double t0 = app.run.result->samples.front().epoch.tdb_seconds;
-        for(const auto& s: app.run.result->samples){ app.plotT.push_back(s.epoch.tdb_seconds-t0); app.plotR.push_back(s.position_m.norm()/1000.0); app.plotV.push_back(s.velocity_mps.norm()/1000.0); app.plotMass.push_back(s.mass_kg); }
+        if(app.run.result && !app.run.result->samples.empty()){
+            const double t0 = app.run.result->samples.front().epoch.tdb_seconds;
+            for(const auto& s: app.run.result->samples){ app.plotT.push_back(s.epoch.tdb_seconds-t0); app.plotR.push_back(s.position_m.norm()/1000.0); app.plotV.push_back(s.velocity_mps.norm()/1000.0); app.plotMass.push_back(s.mass_kg); }
+        }
+        app.focusTarget = 0; // Auto/spacecraft
         buildScene(app);
+        // Auto-fit camera distance to scene
+        app.camera.distance = 3.2f;
+        app.camera.target = app.hasFocusPos ? app.focusPos : Eigen::Vector3f::Zero();
     } catch(const std::exception& e){ app.run.error=e.what(); app.status=std::string("Run failed: ")+e.what(); app.statusError=true; app.console.push_back(app.status); }
     app.run.running.store(false);
 }
@@ -589,17 +621,26 @@ void applyPorkchopSelection(AppState& app){
 
 void startPorkchop(AppState& app){
     if(app.pork.running.load()) return;
-    app.pork.running.store(true); app.pork.has=false; app.pork.error.clear(); app.pork.selDep=app.pork.selArr=-1;
-    int nd=std::max(2,app.pork.depN), na=std::max(2,app.pork.arrN);
-    double dep0=app.pork.dep0, depSpan=app.pork.depSpan, arr0=app.pork.arr0, arrSpan=app.pork.arrSpan;
+    {
+        std::lock_guard<std::mutex> lk(app.pork.mtx);
+        app.pork.has=false; app.pork.error.clear(); app.pork.selDep=app.pork.selArr=-1; app.pork.heat.clear();
+    }
+    app.pork.running.store(true);
+    const int nd=std::clamp(app.pork.depN,2,80), na=std::clamp(app.pork.arrN,2,80);
+    const double dep0=app.pork.dep0, depSpan=std::max(1.0,app.pork.depSpan), arr0=app.pork.arr0, arrSpan=std::max(1.0,app.pork.arrSpan);
     app.pork.future = std::async(std::launch::async,[nd,na,dep0,depSpan,arr0,arrSpan](){
         sol::PorkchopRequest req;
         req.central_body_mu_m3_s2 = astro::BodyCatalog::get("Sun").gm_m3ps2.value();
-        astro::LowPrecisionAnalyticEphemeris eph;
-        req.departure_body = {"Earth", [eph](const astro::Epoch& e)->sol::BodyStateEvaluation{ try{ auto s=eph.state("Earth","Sun",e).state; return {s,{}}; } catch(const std::exception& ex){ return {std::nullopt, ex.what()}; } }};
-        req.arrival_body   = {"Mars",  [eph](const astro::Epoch& e)->sol::BodyStateEvaluation{ try{ auto s=eph.state("Mars","Sun",e).state;  return {s,{}}; } catch(const std::exception& ex){ return {std::nullopt, ex.what()}; } }};
-        for(int i=0;i<nd;++i) req.departure_epochs.push_back(astro::Epoch{(dep0 + depSpan*i/(nd-1))*86400.0});
-        for(int j=0;j<na;++j) req.arrival_epochs.push_back(astro::Epoch{(arr0 + arrSpan*j/(na-1))*86400.0});
+        req.departure_body = {"Earth", [](const astro::Epoch& e)->sol::BodyStateEvaluation{
+            try{ astro::LowPrecisionAnalyticEphemeris eph; auto s=eph.state("Earth","Sun",e).state; return {s,{}}; }
+            catch(const std::exception& ex){ return {std::nullopt, ex.what()}; }
+        }};
+        req.arrival_body = {"Mars", [](const astro::Epoch& e)->sol::BodyStateEvaluation{
+            try{ astro::LowPrecisionAnalyticEphemeris eph; auto s=eph.state("Mars","Sun",e).state; return {s,{}}; }
+            catch(const std::exception& ex){ return {std::nullopt, ex.what()}; }
+        }};
+        for(int i=0;i<nd;++i) req.departure_epochs.push_back(astro::Epoch{(dep0 + depSpan*i/std::max(1,nd-1))*86400.0});
+        for(int j=0;j<na;++j) req.arrival_epochs.push_back(astro::Epoch{(arr0 + arrSpan*j/std::max(1,na-1))*86400.0});
         return sol::evaluate_porkchop(req);
     });
     app.status="Computing porkchop asynchronously..."; app.statusError=false; app.console.push_back(app.status);
@@ -608,14 +649,26 @@ void pollPorkchop(AppState& app){
     if(!app.pork.running.load()) return;
     if(app.pork.future.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) return;
     try{
-        app.pork.result = app.pork.future.get(); app.pork.has=true;
-        app.pork.heat.assign(app.pork.result.cells.size(), NAN);
-        float mn=1e30f,mx=-1e30f;
-        for(size_t i=0;i<app.pork.result.cells.size();++i){ const auto& c=app.pork.result.cells[i]; if(c.success){ float v=(float)c.total_delta_v_mps; app.pork.heat[i]=v; mn=std::min(mn,v); mx=std::max(mx,v);} }
-        if(mn>mx){ mn=0; mx=1; }
-        app.pork.minDV=mn; app.pork.maxDV=mx;
+        sol::PorkchopResult r = app.pork.future.get();
+        std::vector<float> heat(r.cells.size(), NAN);
+        float mn=std::numeric_limits<float>::infinity(), mx=-std::numeric_limits<float>::infinity();
+        for(size_t i=0;i<r.cells.size();++i){
+            const auto& c=r.cells[i];
+            if(c.success && std::isfinite(c.total_delta_v_mps)){
+                float v=(float)std::clamp(c.total_delta_v_mps, 0.0, 1.0e7);
+                heat[i]=v; mn=std::min(mn,v); mx=std::max(mx,v);
+            }
+        }
+        if(!std::isfinite(mn) || !std::isfinite(mx) || mn>mx){ mn=0; mx=1; }
+        std::lock_guard<std::mutex> lk(app.pork.mtx);
+        app.pork.result = std::move(r);
+        app.pork.heat = std::move(heat);
+        app.pork.minDV=mn; app.pork.maxDV=mx; app.pork.has=true;
         app.status="Porkchop complete: "+std::to_string(app.pork.result.completed_cells)+" cells."; app.console.push_back(app.status);
-    } catch(const std::exception& e){ app.pork.error=e.what(); app.status="Porkchop failed: "+app.pork.error; app.statusError=true; app.console.push_back(app.status); }
+    } catch(const std::exception& e){
+        std::lock_guard<std::mutex> lk(app.pork.mtx);
+        app.pork.error=e.what(); app.status="Porkchop failed: "+app.pork.error; app.statusError=true; app.console.push_back(app.status);
+    }
     app.pork.running.store(false);
 }
 
@@ -665,8 +718,8 @@ void handleDialogs(AppState& app){
     if(app.requestNew){ ImGui::OpenPopup("New Mission"); app.requestNew=false; }
     if(app.requestOpen){ ImGui::OpenPopup("Open Mission"); app.requestOpen=false; std::snprintf(app.pathBuf,sizeof(app.pathBuf),"C:\\\\Users\\\\comp\\\\CODE\\\\Apogee Workbench\\\\mission.json"); }
     if(app.requestSaveAs){ ImGui::OpenPopup("Save Mission As"); app.requestSaveAs=false; std::snprintf(app.pathBuf,sizeof(app.pathBuf),"C:\\\\Users\\\\comp\\\\CODE\\\\Apogee Workbench\\\\mission.json"); }
-    if(ImGui::BeginPopupModal("New Mission",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){ ImGui::Text("Discard current mission?"); if(ImGui::Button("Yes")){ app.mission=apogee::ui::Mission{}; app.filePath.reset(); app.dirty=false; app.run.result.reset(); app.selectedSegment=-1; app.console.push_back("New mission."); ImGui::CloseCurrentPopup(); } ImGui::SameLine(); if(ImGui::Button("No")) ImGui::CloseCurrentPopup(); ImGui::EndPopup(); }
-    if(ImGui::BeginPopupModal("Open Mission",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){ ImGui::InputText("Path",app.pathBuf,sizeof(app.pathBuf)); if(!app.fileDialogError.empty()) ImGui::TextColored(ImVec4(1,0.4f,0.4f,1),"%s",app.fileDialogError.c_str()); if(ImGui::Button("Open")){ try{ app.mission=loadMissionJson(app.pathBuf); app.filePath=app.pathBuf; app.dirty=false; app.run.result.reset(); app.selectedSegment=-1; app.fileDialogError.clear(); app.status="Opened mission."; app.console.push_back(app.status); ImGui::CloseCurrentPopup(); }catch(const std::exception& e){ app.fileDialogError=e.what(); } } ImGui::SameLine(); if(ImGui::Button("Cancel")){ app.fileDialogError.clear(); ImGui::CloseCurrentPopup(); } ImGui::EndPopup(); }
+    if(ImGui::BeginPopupModal("New Mission",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){ ImGui::Text("Discard current mission?"); if(ImGui::Button("Yes")){ app.mission=apogee::ui::Mission{}; app.filePath.reset(); app.dirty=false; app.run.result.reset(); app.selectedSegment=-1; app.scene.clear(); app.meshes.clear(); app.rings.clear(); app.labels.clear(); app.console.push_back("New mission."); ImGui::CloseCurrentPopup(); } ImGui::SameLine(); if(ImGui::Button("No")) ImGui::CloseCurrentPopup(); ImGui::EndPopup(); }
+    if(ImGui::BeginPopupModal("Open Mission",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){ ImGui::InputText("Path",app.pathBuf,sizeof(app.pathBuf)); if(!app.fileDialogError.empty()) ImGui::TextColored(ImVec4(1,0.4f,0.4f,1),"%s",app.fileDialogError.c_str()); if(ImGui::Button("Open")){ try{ app.mission=loadMissionJson(app.pathBuf); app.filePath=app.pathBuf; app.dirty=false; app.run.result.reset(); app.selectedSegment=-1; autoSelectFrameForMission(app); app.fileDialogError.clear(); app.status="Opened mission."; app.console.push_back(app.status); buildScene(app); ImGui::CloseCurrentPopup(); }catch(const std::exception& e){ app.fileDialogError=e.what(); } } ImGui::SameLine(); if(ImGui::Button("Cancel")){ app.fileDialogError.clear(); ImGui::CloseCurrentPopup(); } ImGui::EndPopup(); }
     if(ImGui::BeginPopupModal("Save Mission As",nullptr,ImGuiWindowFlags_AlwaysAutoResize)){ ImGui::InputText("Path",app.pathBuf,sizeof(app.pathBuf)); if(!app.fileDialogError.empty()) ImGui::TextColored(ImVec4(1,0.4f,0.4f,1),"%s",app.fileDialogError.c_str()); if(ImGui::Button("Save")){ try{ saveMissionJson(app.mission,app.pathBuf); app.filePath=app.pathBuf; app.dirty=false; app.status="Saved."; app.fileDialogError.clear(); app.console.push_back(app.status); ImGui::CloseCurrentPopup(); }catch(const std::exception& e){ app.fileDialogError=e.what(); } } ImGui::SameLine(); if(ImGui::Button("Cancel")){ app.fileDialogError.clear(); ImGui::CloseCurrentPopup(); } ImGui::EndPopup(); }
     if(app.showAbout) ImGui::OpenPopup("About");
     if(ImGui::BeginPopupModal("About",&app.showAbout,ImGuiWindowFlags_AlwaysAutoResize)){ ImGui::Text("Apogee Workbench"); ImGui::Separator(); ImGui::TextWrapped("An independent open-source C++20 trajectory design and 3D orbital mechanics workbench inspired by NASA's Copernicus architecture. Not affiliated with or endorsed by NASA."); ImGui::Spacing(); ImGui::TextDisabled("Strict SI internal units, JSON mission persistence, async execution."); if(ImGui::Button("Close")) ImGui::CloseCurrentPopup(); ImGui::EndPopup(); }
@@ -690,7 +743,8 @@ float drawMainMenuBar(AppState& app, GLFWwindow* window){
                             app.filePath.reset();
                             app.dirty=false; app.run.result.reset(); app.selectedSegment=-1; app.run.error.clear();
                             app.plotT.clear(); app.plotR.clear(); app.plotV.clear(); app.plotMass.clear(); app.scene.clear();
-                            app.status = "Loaded sample: " + label; app.statusError=false; app.console.push_back(app.status);
+                            autoSelectFrameForMission(app);
+                            app.status = "Loaded sample: " + label; app.statusError=false; app.console.push_back(app.status); buildScene(app);
                         } catch (const std::exception& e) { app.status = std::string("Sample load failed: ") + e.what(); app.statusError=true; app.console.push_back(app.status); }
                     }
                     if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Load sample mission: %s\nStartup remains blank by default; samples are loaded only on user action.", sp.filename().string().c_str());
@@ -825,111 +879,151 @@ void drawSegments(AppState& app){
     }
     ImGui::EndChild();
 
-    ImGui::Separator(); ImGui::TextDisabled("PLOTS");
-    if(!app.plotT.empty() && ImPlot::BeginPlot("Quick Telemetry (SI display: km, km/s)", ImVec2(-1, std::max(160.0f, ImGui::GetContentRegionAvail().y - 8.0f)))){
-        ImPlot::SetupAxes("Time since first sample [s]", "Radius [km] / Speed [km/s]");
-        ImPlot::PlotLine("Radius [km]", app.plotT.data(), app.plotR.data(), (int)app.plotT.size());
-        ImPlot::PlotLine("Speed [km/s]", app.plotT.data(), app.plotV.data(), (int)app.plotT.size());
-        if(ImPlot::IsPlotHovered()) ImGui::SetTooltip("Quick Telemetry: Radius is distance from central body origin; speed is inertial velocity magnitude. Use for sanity checks after propagation.");
-        ImPlot::EndPlot();
-    } else {
-        ImGui::TextWrapped("No telemetry. Run a mission to populate quick plots.");
+    ImGui::Separator();
+    if(ImGui::BeginTabBar("segplots")){
+        if(ImGui::BeginTabItem("Plots")){
+            if(!app.plotT.empty() && ImPlot::BeginPlot("Quick Telemetry (SI display: km, km/s)", ImVec2(-1, std::max(140.0f, ImGui::GetContentRegionAvail().y - 8.0f)))){
+                ImPlot::SetupAxes("Time since first sample [s]", "Radius [km] / Speed [km/s]");
+                ImPlot::PlotLine("Radius [km]", app.plotT.data(), app.plotR.data(), (int)app.plotT.size());
+                ImPlot::PlotLine("Speed [km/s]", app.plotT.data(), app.plotV.data(), (int)app.plotT.size());
+                if(ImPlot::IsPlotHovered()) ImGui::SetTooltip("Quick Telemetry: Radius is distance from central body origin; speed is inertial velocity magnitude. Use for sanity checks after propagation.");
+                ImPlot::EndPlot();
+            } else {
+                ImGui::TextWrapped("No telemetry. Run a mission to populate quick plots.");
+            }
+            ImGui::EndTabItem();
+        }
+        if(ImGui::BeginTabItem("Description")){
+            char d[2048]; std::snprintf(d,sizeof(d),"%s",app.mission.description.c_str());
+            ImVec2 sz = ImGui::GetContentRegionAvail();
+            if(ImGui::InputTextMultiline("##MissionDescPlots", d, sizeof(d), ImVec2(-FLT_MIN, std::max(80.0f, sz.y - 8.0f)))){
+                app.mission.description = d; app.dirty = true;
+            }
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
     }
     ImGui::EndChild();
     ImGui::End();
 }
 
 void drawViewport(AppState& app){
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0,0,0,1));
     ImGui::Begin("3D Graphics");
-    ImGui::PopStyleColor();
-    ImGui::TextDisabled("Frame: %s", app.camera.rotatingFrame?"CR3BP rotating":"Inertial"); ImGui::SameLine();
-    ImGui::Checkbox("Rotating Display Frame", &app.camera.rotatingFrame);
-    tip("Rotating Display Frame: Toggles visual frame lock. Inertial/J2000 keeps axes fixed; CR3BP rotating spins display for synodic intuition. Physics data remains mission-frame.");
-    ImGui::SameLine(); ImGui::TextDisabled("| LMB orbit, wheel zoom");
-    ImVec2 size = ImGui::GetContentRegionAvail();
-    if(size.x < 64) size.x=64;
-    if(size.y < 64) size.y=64;
+    ImVec2 avail = ImGui::GetContentRegionAvail();
+    float controlsH = 46.0f;
+    ImVec2 imgSize = ImVec2(avail.x, std::max(160.0f, avail.y - controlsH - 8.0f));
+
+    // Rebuild scene before rendering if state changed (avoids 1-frame stale frames)
+    {
+        static int lastView=-1, lastFocus=-1, lastSel=-999; static bool lastOrbits=true,lastLabels=true,lastGrid=true,lastAll=true; static size_t lastSamples=0;
+        bool stateChanged = (lastView!=app.viewFrame)||(lastFocus!=app.focusTarget)||(lastSel!=app.selectedSegment)||(lastOrbits!=app.showPlanetOrbits)||(lastLabels!=app.showLabels)||(lastGrid!=app.showGridAxes)||(lastAll!=app.showAllSegments)|| (lastSamples!=(app.run.result?app.run.result->samples.size():0));
+        if(stateChanged || app.scene.empty()){ buildScene(app); lastView=app.viewFrame; lastFocus=app.focusTarget; lastSel=app.selectedSegment; lastOrbits=app.showPlanetOrbits; lastLabels=app.showLabels; lastGrid=app.showGridAxes; lastAll=app.showAllSegments; lastSamples=app.run.result?app.run.result->samples.size():0; }
+    }
+
     static GLuint fbo=0,colorTex=0,depthTex=0; static int fbw=0,fbh=0;
-    if(fbw!=(int)size.x || fbh!=(int)size.y){
-        fbw=(int)size.x; fbh=(int)size.y;
+    int wantW=(int)std::max(64.0f,imgSize.x), wantH=(int)std::max(64.0f,imgSize.y);
+    if(fbw!=wantW || fbh!=wantH){
+        fbw=wantW; fbh=wantH;
         if(!fbo) glGenFramebuffers(1,&fbo);
         if(!colorTex) glGenTextures(1,&colorTex);
         if(!depthTex) glGenTextures(1,&depthTex);
         glBindTexture(GL_TEXTURE_2D,colorTex); glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,fbw,fbh,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr); glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR); glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
         glBindTexture(GL_TEXTURE_2D,depthTex); glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH_COMPONENT32F,fbw,fbh,0,GL_DEPTH_COMPONENT,GL_FLOAT,nullptr);
-        glBindFramebuffer(GL_FRAMEBUFFER,fbo); glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,colorTex,0); glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,depthTex,0); glBindFramebuffer(GL_FRAMEBUFFER,0);
+        glBindFramebuffer(GL_FRAMEBUFFER,fbo); glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,colorTex,0); glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,depthTex,0);
+        glBindFramebuffer(GL_FRAMEBUFFER,0);
     }
-    ImGui::InvisibleButton("vpdrag", size, ImGuiButtonFlags_MouseButtonLeft|ImGuiButtonFlags_MouseButtonRight);
-    if(ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left)){ auto d=ImGui::GetIO().MouseDelta; app.camera.yaw += d.x*0.01f; app.camera.pitch = std::clamp(app.camera.pitch + d.y*0.01f, -1.5f,1.5f); }
-    if(ImGui::IsItemHovered()) app.camera.distance = std::clamp(app.camera.distance - ImGui::GetIO().MouseWheel*0.25f, 0.5f, 80.0f);
-
     glBindFramebuffer(GL_FRAMEBUFFER,fbo); glViewport(0,0,fbw,fbh);
     glEnable(GL_DEPTH_TEST); glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE); glClearDepthf(0.0f); glDepthFunc(GL_GEQUAL);
-    glClearColor(0.0f,0.0f,0.01f,1.0f); glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    glClearColor(0.02f,0.027f,0.043f,1.0f); glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     float aspect=(float)fbw/(float)std::max(1,fbh);
     Eigen::Matrix4f proj = perspectiveReverseZ(45.0f*(float)M_PI/180.0f, aspect, 0.01f);
+    if(app.hasFocusPos) app.camera.target = app.camera.target + (app.focusPos - app.camera.target) * 0.12f;
     float cy=std::cos(app.camera.yaw), sy=std::sin(app.camera.yaw), cp=std::cos(app.camera.pitch), sp=std::sin(app.camera.pitch);
     Eigen::Vector3f eye = app.camera.target + Eigen::Vector3f(cy*cp,sy*cp,sp)*app.camera.distance;
-    if(app.hasFocusPos) app.camera.target = app.camera.target + (app.focusPos - app.camera.target) * 0.15f;
-    eye = app.camera.target + Eigen::Vector3f(cy*cp,sy*cp,sp)*app.camera.distance;
     Eigen::Matrix4f view = lookAt(eye, app.camera.target, Eigen::Vector3f(0,0,1));
     Eigen::Matrix4f model = Eigen::Matrix4f::Identity();
-    if(app.camera.rotatingFrame){ static float rot=0.0f; rot += 0.002f; float c=std::cos(rot), s=std::sin(rot); model(0,0)=c; model(0,1)=-s; model(1,0)=s; model(1,1)=c; }
     Eigen::Matrix4f mvp = proj*view*model;
     Eigen::Vector3f lightDir = Eigen::Vector3f(-1.0f,0.2f,0.1f).normalized();
     for(const auto& mesh : app.meshes) drawMesh(app.render, mesh, mvp, lightDir, eye, (float)ImGui::GetTime());
     for(const auto& rg : app.rings) drawRing(app.render, rg, mvp);
-    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE); // additive-ish for glow lines
-    for(const auto& ln: app.scene) drawLines(app.render, ln, mvp);
+    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+    for(const auto& ln: app.scene) { if(!app.showGridAxes && ln.w<=2.0f && ln.c.w<0.5f) continue; drawLines(app.render, ln, mvp); }
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); glDisable(GL_BLEND);
 
-    // timeline-driven spacecraft marker (transformed in buildScene space is complex; approximate by reusing raw sample in current frame scale)
+    // timeline-driven spacecraft marker
     if(app.run.result && !app.run.result->samples.empty()){
         if(app.timelinePlaying){ double t0=app.run.result->samples.front().epoch.tdb_seconds, t1=app.run.result->samples.back().epoch.tdb_seconds; double dur=std::max(1e-6,t1-t0); app.timelineT += ImGui::GetIO().DeltaTime * app.timelineSpeed; if(app.timelineT > (float)dur) app.timelineT=0.0f; }
-        const auto& samples=app.run.result->samples; double t0=samples.front().epoch.tdb_seconds; double t=t0+app.timelineT;
-        auto it=std::lower_bound(samples.begin(),samples.end(),t,[](const auto& s,double v){return s.epoch.tdb_seconds<v;});
+        const auto& samples=app.run.result->samples; double t0s=samples.front().epoch.tdb_seconds; double tt=t0s+app.timelineT;
+        auto it=std::lower_bound(samples.begin(),samples.end(),tt,[](const auto& s,double v){return s.epoch.tdb_seconds<v;});
         size_t idx=std::min<size_t>(samples.size()-1, std::max<size_t>(0,(size_t)std::distance(samples.begin(),it)));
-        // compute same frame transform as buildScene for this sample
-        astro::LowPrecisionAnalyticEphemeris eph2; FrameContext fc2; fc2.viewFrame=app.viewFrame; fc2.epochTdb=t0;
-        try{ auto es=eph2.state("Earth","Sun",astro::Epoch{t0}); fc2.earthPosHelio=es.state.position_m; auto ms=eph2.state("Moon","Earth",astro::Epoch{t0}); fc2.moonPosEarth=ms.state.position_m; }catch(...){}
-        fc2.R_eci_to_ecef = rotZ(7.2921150e-5 * t0);
-        constexpr double obliq2 = 23.43928 * 3.14159265358979323846 / 180.0;
-        Eigen::Matrix3d eclToEq2 = rotX(obliq2);
-        Eigen::Vector3d pHelio = (eclToEq2.transpose()*samples[idx].position_m) + fc2.earthPosHelio;
-        Eigen::Vector3d pF = heliocentricToFrame(pHelio, fc2);
-        // derive scale same as buildScene
-        double scale=1.0; for(const auto& sp:samples){ Eigen::Vector3d ph=(eclToEq2.transpose()*sp.position_m)+fc2.earthPosHelio; scale=std::max(scale, heliocentricToFrame(ph,fc2).norm()); }
+        astro::LowPrecisionAnalyticEphemeris eph2; FrameContext fc2; fc2.viewFrame=app.viewFrame; fc2.epochTdb=t0s;
+        try{ auto es=eph2.state("Earth","Sun",astro::Epoch{t0s}); fc2.earthPosHelio=es.state.position_m; auto ms=eph2.state("Moon","Earth",astro::Epoch{t0s}); fc2.moonPosEarth=ms.state.position_m; }catch(...){}
+        fc2.R_eci_to_ecef = rotZ(7.2921150e-5 * t0s);
+        constexpr double obliq2 = 23.43928 * 3.14159265358979323846 / 180.0; Eigen::Matrix3d eclToEq2 = rotX(obliq2);
+        Eigen::Vector3d pHelio = (samples[idx].position_m.norm()>2.0e9) ? Eigen::Vector3d(eclToEq2.transpose()*samples[idx].position_m) : Eigen::Vector3d((eclToEq2.transpose()*samples[idx].position_m) + fc2.earthPosHelio);
+        Eigen::Vector3d pF = (fc2.viewFrame==1)?pHelio:heliocentricToFrame(pHelio,fc2);
+        double scale=1.0; for(const auto& sS:samples){ Eigen::Vector3d ph=(sS.position_m.norm()>2.0e9)?Eigen::Vector3d(eclToEq2.transpose()*sS.position_m):Eigen::Vector3d((eclToEq2.transpose()*sS.position_m)+fc2.earthPosHelio); scale=std::max(scale, ((fc2.viewFrame==1)?ph:heliocentricToFrame(ph,fc2)).norm()); }
         std::vector<std::string> bodies={"Sun","Mercury","Venus","Earth","Moon","Mars","Jupiter","Saturn"};
-        for(const auto& b:bodies){ try{ auto st=eph2.state(b,"Sun",astro::Epoch{t0}); scale=std::max(scale, heliocentricToFrame(st.state.position_m,fc2).norm()); }catch(...){} }
+        for(const auto& b:bodies){ try{ auto st=eph2.state(b,"Sun",astro::Epoch{t0s}); scale=std::max(scale, ((fc2.viewFrame==1)?st.state.position_m:heliocentricToFrame(st.state.position_m,fc2)).norm()); }catch(...){} }
         if(fc2.viewFrame==1) scale=std::max(scale,5.2*149597870700.0); else scale=std::max(scale,7.0e6);
         double inv=1.0/(scale*1.1);
-        Eigen::Vector3f p = (pF*inv).cast<float>();
+        Eigen::Vector3f pm = (pF*inv).cast<float>();
         GpuLine marker{{}, ImVec4(0.2f,1.0f,0.9f,1.0f), 2.5f, GL_LINES}; float ssz=0.02f;
-        pushLine(marker,p+Eigen::Vector3f(-ssz,0,0),p+Eigen::Vector3f(ssz,0,0)); pushLine(marker,p+Eigen::Vector3f(0,-ssz,0),p+Eigen::Vector3f(0,ssz,0)); pushLine(marker,p+Eigen::Vector3f(0,0,-ssz),p+Eigen::Vector3f(0,0,ssz));
+        pushLine(marker,pm+Eigen::Vector3f(-ssz,0,0),pm+Eigen::Vector3f(ssz,0,0)); pushLine(marker,pm+Eigen::Vector3f(0,-ssz,0),pm+Eigen::Vector3f(0,ssz,0)); pushLine(marker,pm+Eigen::Vector3f(0,0,-ssz),pm+Eigen::Vector3f(0,0,ssz));
         drawLines(app.render, marker, mvp);
     }
     glBindFramebuffer(GL_FRAMEBUFFER,0);
-    ImGui::SetCursorScreenPos(ImGui::GetItemRectMin());
-    ImGui::Image((ImTextureID)(intptr_t)colorTex, size, ImVec2(0,1), ImVec2(1,0));
-    ImVec2 pmin = ImGui::GetItemRectMin();
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddText(ImVec2(pmin.x+12, pmin.y+10), IM_COL32(210,220,230,220), "3D View: L-drag orbit, wheel zoom");
-    // coordinate triad labels (screen-space hint)
-    dl->AddText(ImVec2(pmin.x+12, pmin.y+28), IM_COL32(255,120,120,220), "X"); dl->AddText(ImVec2(pmin.x+28, pmin.y+28), IM_COL32(120,255,120,220), "Y"); dl->AddText(ImVec2(pmin.x+44, pmin.y+28), IM_COL32(120,170,255,220), "Z");
-    // bottom overlay bar
-    float barH=28.0f; ImVec2 b0(pmin.x+8,pmin.y+size.y-barH-8), b1(pmin.x+size.x-8,pmin.y+size.y-8);
-    dl->AddRectFilled(b0,b1,IM_COL32(10,14,22,190),6.0f);
-    ImGui::SetCursorScreenPos(ImVec2(b0.x+8,b0.y+4));
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4,2));
-    ImGui::TextDisabled("Show:"); ImGui::SameLine(); ImGui::Checkbox("Orbits##showorb",&app.showPlanetOrbits); ImGui::SameLine(); ImGui::Checkbox("All Seg##showall",&app.showAllSegments);
-    ImGui::SameLine(); ImGui::TextDisabled("| View Frame:"); ImGui::SameLine(); ImGui::SetNextItemWidth(170);
-    const char* frames[]={"J2000 ECI (Earth-Centered Inertial)","Heliocentric Ecliptic (Sun-Centered)","Earth-Moon Rotating (Synodic CR3BP)","Earth-Fixed (ECEF)"};
-    ImGui::Combo("##vframe", &app.viewFrame, frames, 4);
-    ImGui::SameLine(); ImGui::TextDisabled("| Focus:"); ImGui::SameLine(); ImGui::SetNextItemWidth(130);
+
+    ImGui::Image((ImTextureID)(intptr_t)colorTex, imgSize, ImVec2(0,1), ImVec2(1,0));
+    ImVec2 imgMin = ImGui::GetItemRectMin();
+    ImVec2 imgMax = ImGui::GetItemRectMax();
+    bool imgHovered = ImGui::IsItemHovered();
+    if(imgHovered){
+        if(ImGui::IsMouseDragging(ImGuiMouseButton_Left)){ auto d=ImGui::GetIO().MouseDelta; app.camera.yaw -= d.x*0.005f; app.camera.pitch = std::clamp(app.camera.pitch + d.y*0.005f, -1.45f, 1.45f); }
+        float wheel = ImGui::GetIO().MouseWheel; if(std::abs(wheel)>0.001f) app.camera.distance = std::clamp(app.camera.distance * (1.0f - wheel*0.1f), 0.1f, 200.0f);
+    }
+
+    // Control strip (real ImGui controls, never clipped by GL image)
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.06f,0.08f,0.12f,1.0f));
+    ImGui::BeginChild("##ViewportControls", ImVec2(-1, controlsH), true, ImGuiWindowFlags_NoScrollbar|ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::SetCursorPosY(8.0f); ImGui::SetCursorPosX(8.0f);
+    ImGui::TextDisabled("View Frame:"); ImGui::SameLine(); ImGui::SetNextItemWidth(230);
+    const char* frames[]={"J2000 ECI (Earth)","Heliocentric Ecliptic (Sun)","Earth–Moon Rotating","Earth-Fixed (ECEF)"};
+    if(ImGui::Combo("##vframe", &app.viewFrame, frames, 4)) { /* frame switch */ }
+    ImGui::SameLine(); ImGui::TextDisabled("Focus:"); ImGui::SameLine(); ImGui::SetNextItemWidth(150);
     const char* focuses[]={"Auto / Spacecraft","Earth","Moon","Sun","Mars","Jupiter","Saturn"};
     ImGui::Combo("##focus", &app.focusTarget, focuses, 7);
-    ImGui::PopStyleVar();
+    ImGui::SameLine(); bool changed=false;
+    changed |= ImGui::Checkbox("Orbits", &app.showPlanetOrbits);
+    ImGui::SameLine(); changed |= ImGui::Checkbox("Labels", &app.showLabels);
+    ImGui::SameLine(); changed |= ImGui::Checkbox("Grid/Axes", &app.showGridAxes);
+    ImGui::SameLine(); changed |= ImGui::Checkbox("All Segments", &app.showAllSegments);
+    ImGui::SameLine(); if(ImGui::Button("Reset View")){ app.camera.yaw=0.8f; app.camera.pitch=0.42f; app.camera.distance=3.4f; app.camera.target=Eigen::Vector3f::Zero(); app.hasFocusPos=false; }
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
+
+    if(changed) buildScene(app);
+
+    if(app.showLabels && !app.labels.empty()){
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->PushClipRect(imgMin, imgMax, true);
+        for(const auto& L : app.labels){
+            Eigen::Vector4f hp(L.pos.x(),L.pos.y(),L.pos.z(),1.0f);
+            Eigen::Vector4f cp4 = mvp * hp;
+            if(cp4.w() <= 0.0001f) continue;
+            float ndcX = cp4.x()/cp4.w(), ndcY = cp4.y()/cp4.w();
+            if(ndcX < -1.0f || ndcX > 1.0f || ndcY < -1.0f || ndcY > 1.0f) continue;
+            float sx = imgMin.x + (ndcX*0.5f + 0.5f) * (imgMax.x-imgMin.x);
+            float sy = imgMin.y + (1.0f - (ndcY*0.5f + 0.5f)) * (imgMax.y-imgMin.y);
+            ImU32 col = ImGui::ColorConvertFloat4ToU32(L.color);
+            ImVec2 ts = ImGui::CalcTextSize(L.text.c_str());
+            ImVec2 p0(sx+6, sy-ts.y*0.5f-2), p1(sx+10+ts.x, sy+ts.y*0.5f+2);
+            dl->AddRectFilled(p0,p1, IM_COL32(10,16,24,175), 3.0f);
+            dl->AddRect(p0,p1, IM_COL32(255,255,255,28), 3.0f);
+            dl->AddText(ImVec2(sx+8, sy-ts.y*0.5f), col, L.text.c_str());
+        }
+        dl->PopClipRect();
+    }
     ImGui::End();
 }
 
@@ -965,26 +1059,32 @@ void drawBottomPanels(AppState& app){
             if(!app.pork.running.load() && ImGui::Button("Compute Porkchop")) startPorkchop(app);
             tip("Compute Porkchop: Runs asynchronous Lambert grid evaluation. UI remains responsive; result appears when complete.");
             if(app.pork.running.load()) { ImGui::SameLine(); ImGui::TextColored(ImVec4(1,0.8f,0.2f,1),"Computing..."); }
-            if(app.pork.has && !app.pork.heat.empty()){
+            sol::PorkchopResult porkRes; std::vector<float> heat; float minDV=0,maxDV=1; bool has=false; int selDep=-1,selArr=-1;
+            {
+                std::lock_guard<std::mutex> lk(app.pork.mtx);
+                porkRes=app.pork.result; heat=app.pork.heat; minDV=app.pork.minDV; maxDV=app.pork.maxDV; has=app.pork.has; selDep=app.pork.selDep; selArr=app.pork.selArr;
+            }
+            if(has && !heat.empty() && porkRes.departure_count>0 && porkRes.arrival_count>0){
                 static ImPlotColormap map = ImPlotColormap_Viridis;
                 ImPlot::PushColormap(map);
                 ImVec2 plotSize(-ImGui::GetStyle().ScrollbarSize - 80.0f, std::max(220.0f, ImGui::GetContentRegionAvail().y - 30.0f));
                 if(ImPlot::BeginPlot("Delta-V Porkchop [m/s]", plotSize)){
                     ImPlot::SetupAxes("Arrival sample [index]","Departure sample [index]");
-                    ImPlot::PlotHeatmap("Δv [m/s]", app.pork.heat.data(), (int)app.pork.result.departure_count, (int)app.pork.result.arrival_count, app.pork.minDV, app.pork.maxDV, nullptr, ImPlotPoint(0,0), ImPlotPoint((double)app.pork.result.arrival_count,(double)app.pork.result.departure_count));
+                    ImPlot::PlotHeatmap("Δv [m/s]", heat.data(), (int)porkRes.departure_count, (int)porkRes.arrival_count, minDV, maxDV, nullptr, ImPlotPoint(0,0), ImPlotPoint((double)porkRes.arrival_count,(double)porkRes.departure_count));
                     if(ImPlot::IsPlotHovered() && ImGui::IsMouseClicked(0)){
                         ImPlotPoint p = ImPlot::GetPlotMousePos();
-                        int a = std::clamp((int)p.x, 0, (int)app.pork.result.arrival_count-1);
-                        int d = std::clamp((int)p.y, 0, (int)app.pork.result.departure_count-1);
+                        int a = std::clamp((int)p.x, 0, (int)porkRes.arrival_count-1);
+                        int d = std::clamp((int)p.y, 0, (int)porkRes.departure_count-1);
+                        std::lock_guard<std::mutex> lk(app.pork.mtx);
                         app.pork.selDep=d; app.pork.selArr=a; applyPorkchopSelection(app);
                     }
                     if(ImPlot::IsPlotHovered()) ImGui::SetTooltip("Porkchop Heatmap: Color = total transfer Δv [m/s]. Lower is usually cheaper. Click a cell to apply its Lambert departure Δv to an Impulse segment.");
                     ImPlot::EndPlot();
                 }
                 ImGui::SameLine();
-                ImPlot::ColormapScale("dV [m/s]", app.pork.minDV, app.pork.maxDV, ImVec2(70, plotSize.y));
+                ImPlot::ColormapScale("dV [m/s]", minDV, maxDV, ImVec2(70, plotSize.y));
                 ImPlot::PopColormap();
-                if(app.pork.selDep>=0) ImGui::TextWrapped("Selected cell: departure=%d, arrival=%d. Applied to transfer impulse if valid.", app.pork.selDep, app.pork.selArr);
+                if(selDep>=0) ImGui::TextWrapped("Selected cell: departure=%d, arrival=%d. Applied to transfer impulse if valid.", selDep, selArr);
             } else {
                 ImGui::TextWrapped("No porkchop computed. Set departure/arrival windows and click Compute Porkchop.");
             }
@@ -1080,12 +1180,8 @@ void drawInspector(AppState& app){
             ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 0.58f);
             bool changed = false;
             changed |= inputTextField("Mission Name", app.mission.name, "Mission Name: Human-readable label for this mission file. Example: 'LEO to GEO Hohmann'.");
-            ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0); ImGui::AlignTextToFramePadding(); ImGui::TextWrapped("Description");
-            tip("Description: Optional notes about assumptions, frame, date, or intent. Helpful for beginners when reopening files.");
-            ImGui::TableSetColumnIndex(1); ImGui::SetNextItemWidth(-FLT_MIN);
-            char d[1024]; std::snprintf(d,sizeof(d),"%s",app.mission.description.c_str());
-            if(ImGui::InputTextMultiline("##Description",d,sizeof(d),ImVec2(-FLT_MIN,72))){ app.mission.description=d; changed=true; }
-            tip("Description: Optional notes. Example: 'ISS-like LEO with J2/J4 and drag'.");
+            ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0); ImGui::AlignTextToFramePadding(); ImGui::TextWrapped("Status"); ImGui::TableSetColumnIndex(1);
+            ImGui::TextColored(app.dirty?ImVec4(1,0.75f,0.25f,1):ImVec4(0.35f,0.95f,0.45f,1), "%s", app.dirty?"Dirty (unsaved edits)":"Clean");
             ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0); ImGui::TextWrapped("Status"); ImGui::TableSetColumnIndex(1);
             ImGui::TextWrapped("%s", app.status.c_str());
             tip("Status: Latest workbench message. Errors appear here and in Console tab.");
@@ -1209,28 +1305,45 @@ void drawInspector(AppState& app){
     ImGui::End();
 }
 
+void drawMissionDescription(AppState& app){
+    ImGui::Begin("Mission Description");
+    fieldNote("Mission notes/assumptions. Kept separate so it never covers 3D controls.");
+    char d[2048]; std::snprintf(d,sizeof(d),"%s",app.mission.description.c_str());
+    ImVec2 sz = ImGui::GetContentRegionAvail();
+    if(ImGui::InputTextMultiline("##MissionDescription", d, sizeof(d), ImVec2(-FLT_MIN, std::max(60.0f, sz.y - 28.0f)))){
+        app.mission.description = d; app.dirty = true;
+    }
+    tip("Description: Optional notes. Example: 'ISS-like LEO with J2/J4 and drag'.");
+    ImGui::End();
+}
+
 void buildDockLayout(ImGuiID dockspace_id, const ImGuiViewport* viewport){
     ImGui::DockBuilderRemoveNode(dockspace_id);
     ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
     ImGui::DockBuilderSetNodeSize(dockspace_id, viewport->WorkSize);
-    // Target horizontal split: 22% leftFar, 18% leftInner, 34% center, 26% right.
     ImGuiID main = dockspace_id;
-    ImGuiID leftFar = ImGui::DockBuilderSplitNode(main, ImGuiDir_Left, 0.22f, nullptr, &main);           // 22%
-    ImGuiID right = ImGui::DockBuilderSplitNode(main, ImGuiDir_Right, 0.333333f, nullptr, &main);         // 26/78 ~= 33.33%
-    ImGuiID leftInner = ImGui::DockBuilderSplitNode(main, ImGuiDir_Left, 0.346154f, nullptr, &main);      // 18/52 ~= 34.615%
-    ImGuiID bottom = ImGui::DockBuilderSplitNode(main, ImGuiDir_Down, 0.30f, nullptr, &main);            // bottom of 34% center
+    ImGuiID leftFar = ImGui::DockBuilderSplitNode(main, ImGuiDir_Left, 0.22f, nullptr, &main);
+    ImGuiID right = ImGui::DockBuilderSplitNode(main, ImGuiDir_Right, 0.333333f, nullptr, &main);
+    ImGuiID leftInner = ImGui::DockBuilderSplitNode(main, ImGuiDir_Left, 0.346154f, nullptr, &main);
+    ImGuiID bottom = ImGui::DockBuilderSplitNode(main, ImGuiDir_Down, 0.28f, nullptr, &main);
+    ImGuiID rightBottom = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.28f, nullptr, &right);
     ImGui::DockBuilderDockWindow("Iterations Control / Function Values", leftFar);
     ImGui::DockBuilderDockWindow("Segments / Plots", leftInner);
     ImGui::DockBuilderDockWindow("3D Graphics", main);
     ImGui::DockBuilderDockWindow("Console / Porkchop / Convergence", bottom);
     ImGui::DockBuilderDockWindow("Mission Config / Inspector", right);
+    ImGui::DockBuilderDockWindow("Mission Description", rightBottom);
     ImGui::DockBuilderFinish(dockspace_id);
 }
 
 } // namespace
 
-int main(int,char**){
+int main(int argc,char** argv){
     if(!glfwInit()) return 1;
+    // Clear stale legacy layout files so new default dock layout takes effect.
+    try { std::filesystem::remove("imgui.ini"); } catch(...) {}
+    try { std::filesystem::remove("apogee_workbench_imgui.ini"); } catch(...) {}
+    try { auto ep = std::filesystem::absolute(std::filesystem::path(argv[0])).parent_path(); std::filesystem::remove(ep/"imgui.ini"); std::filesystem::remove(ep/"apogee_workbench_imgui.ini"); } catch(...) {}
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,4); glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,5);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);
@@ -1253,6 +1366,8 @@ int main(int,char**){
     if(!gladLoadGL((GLADloadfunc)glfwGetProcAddress)){ std::fprintf(stderr,"GLAD init failed\n"); return 1; }
     IMGUI_CHECKVERSION(); ImGui::CreateContext(); ImPlot::CreateContext();
     ImGuiIO& io = ImGui::GetIO(); io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_DockingEnable;
+    io.IniFilename = "apogee_workbench_imgui.ini";
+    ImGui::ClearIniSettings(); // discard any auto-loaded legacy imgui.ini layout
     ImGui::StyleColorsDark();
     ImGuiStyle& style = ImGui::GetStyle();
     style.WindowRounding=0; style.FrameRounding=2; style.GrabRounding=2; style.TabRounding=2; style.ScrollbarRounding=2;
@@ -1269,6 +1384,15 @@ int main(int,char**){
     ImGui_ImplOpenGL3_Init("#version 450");
 
     AppState app; initRender(app.render); app.mission.name="Untitled Mission"; app.console.push_back("Workbench ready. No demo simulation loaded.");
+    const char* capFrameEnv = std::getenv("APOGEE_CAPTURE_FRAME");
+    const char* capPathEnv = std::getenv("APOGEE_CAPTURE_PATH");
+    const char* capSampleEnv = std::getenv("APOGEE_CAPTURE_SAMPLE");
+    int capFramesWait = 0;
+    if(capFrameEnv){ app.viewFrame = std::clamp(std::atoi(capFrameEnv),0,3); }
+    if(capSampleEnv){
+        try { app.mission = loadMissionJson(capSampleEnv); autoSelectFrameForMission(app); if(capFrameEnv) app.viewFrame = std::clamp(std::atoi(capFrameEnv),0,3); app.status="Loaded capture sample"; startRun(app); } catch(...) {}
+    }
+    buildScene(app);
     bool firstFrame=true;
     while(!glfwWindowShouldClose(window)){
         glfwPollEvents();
@@ -1299,12 +1423,14 @@ int main(int,char**){
             ImGuiID leftFar = ImGui::DockBuilderSplitNode(mainId, ImGuiDir_Left, 0.22f, nullptr, &mainId);
             ImGuiID right = ImGui::DockBuilderSplitNode(mainId, ImGuiDir_Right, 0.333333f, nullptr, &mainId);
             ImGuiID leftInner = ImGui::DockBuilderSplitNode(mainId, ImGuiDir_Left, 0.346154f, nullptr, &mainId);
-            ImGuiID bottom = ImGui::DockBuilderSplitNode(mainId, ImGuiDir_Down, 0.30f, nullptr, &mainId);
+            ImGuiID bottom = ImGui::DockBuilderSplitNode(mainId, ImGuiDir_Down, 0.28f, nullptr, &mainId);
+            ImGuiID rightBottom = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down, 0.28f, nullptr, &right);
             ImGui::DockBuilderDockWindow("Iterations Control / Function Values", leftFar);
             ImGui::DockBuilderDockWindow("Segments / Plots", leftInner);
             ImGui::DockBuilderDockWindow("3D Graphics", mainId);
             ImGui::DockBuilderDockWindow("Console / Porkchop / Convergence", bottom);
             ImGui::DockBuilderDockWindow("Mission Config / Inspector", right);
+            ImGui::DockBuilderDockWindow("Mission Description", rightBottom);
             ImGui::DockBuilderFinish(dockspace_id);
             firstFrame = false;
         }
@@ -1319,12 +1445,29 @@ int main(int,char**){
         drawViewport(app);
         drawBottomPanels(app);
         drawInspector(app);
+        drawMissionDescription(app);
 
         ImGui::Render();
         int dw,dh; glfwGetFramebufferSize(window,&dw,&dh); glViewport(0,0,dw,dh);
         glDisable(GL_DEPTH_TEST); glClearColor(0.02f,0.02f,0.03f,1.0f); glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
         glfwSwapBuffers(window);
+        if(capPathEnv){
+            capFramesWait++;
+            bool ready = !app.run.running.load() && (app.run.result || !capSampleEnv);
+            if(ready && capFramesWait > 20){
+                int w=0,h=0; glfwGetFramebufferSize(window,&w,&h);
+                std::vector<unsigned char> px((size_t)w*h*3);
+                glPixelStorei(GL_PACK_ALIGNMENT,1);
+                glReadPixels(0,0,w,h,GL_RGB,GL_UNSIGNED_BYTE,px.data());
+                // write simple PPM then convert outside? easier write PPM
+                std::string out = capPathEnv;
+                FILE* f = std::fopen((out+".ppm").c_str(),"wb");
+                if(f){ std::fprintf(f,"P6\n%d %d\n255\n",w,h); for(int y=h-1;y>=0;--y) std::fwrite(px.data()+y*w*3,1,(size_t)w*3,f); std::fclose(f); }
+                glfwSetWindowShouldClose(window,1);
+            }
+            if(capFramesWait > 600) glfwSetWindowShouldClose(window,1);
+        }
     }
 
     ImGui_ImplOpenGL3_Shutdown(); ImGui_ImplGlfw_Shutdown(); ImPlot::DestroyContext(); ImGui::DestroyContext();
