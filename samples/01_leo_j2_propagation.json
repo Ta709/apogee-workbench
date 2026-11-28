@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "metadata": {
+    "name": "LEO J2/J4 Propagation",
+    "description": "400 km ISS-like circular LEO with J2-J4 zonal gravity and atmospheric drag."
+  },
+  "segments": [
+    {
+      "id": "Initial State-1",
+      "name": "Initial State",
+      "parents": [],
+      "type": "initial_state",
+      "state": {
+        "epoch_tdb_seconds": 0.0,
+        "frame": "J2000",
+        "center": "Earth",
+        "position_m": [
+          6778136.3,
+          0.0,
+          0.0
+        ],
+        "velocity_mps": [
+          0.0,
+          7668.584,
+          0.0
+        ],
+        "mass_kg": 420000.0
+      }
+    },
+    {
+      "id": "Propagate-2",
+      "name": "Propagate 2 Orbits",
+      "parents": [
+        "Initial State-1"
+      ],
+      "type": "propagation",
+      "duration_seconds": 11100.0,
+      "dynamics_id": "j2_j4/Earth"
+    }
+  ],
+  "apogee_workbench_propagation_settings": {
+    "Propagate-2": {
+      "integrator": "dopri54",
+      "relative_tolerance": 1e-10,
+      "absolute_position_tolerance_m": 0.001,
+      "absolute_velocity_tolerance_mps": 1e-06,
+      "absolute_mass_tolerance_kg": 1e-09,
+      "initial_step_s": 10.0,
+      "minimum_step_s": 1e-06,
+      "maximum_step_s": 120.0,
+      "maximum_steps": 200000,
+      "drag_enabled": true,
+      "srp_enabled": false,
+      "spacecraft_cd": 2.2,
+      "spacecraft_cr": 1.3,
+      "drag_area_m2": 1500.0,
+      "srp_area_m2": 1500.0,
+      "atmosphere_model": "us76"
+    }
+  }
+}

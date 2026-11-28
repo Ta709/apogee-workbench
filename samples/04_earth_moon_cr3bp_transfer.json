@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "metadata": {
+    "name": "Earth-Moon CR3BP Transfer",
+    "description": "Earth-Moon synodic CR3BP rotating-frame trajectory demonstration near L4."
+  },
+  "segments": [
+    {
+      "id": "Initial State-1",
+      "name": "CR3BP Initial State",
+      "parents": [],
+      "type": "initial_state",
+      "state": {
+        "epoch_tdb_seconds": 0.0,
+        "frame": "EarthMoonSynodic",
+        "center": "EarthMoonBarycenter",
+        "position_m": [
+          187529314.89166054,
+          332900165.2147382,
+          0.0
+        ],
+        "velocity_mps": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "mass_kg": 1000.0
+      }
+    },
+    {
+      "id": "Propagate-2",
+      "name": "CR3BP Propagation",
+      "parents": [
+        "Initial State-1"
+      ],
+      "type": "propagation",
+      "duration_seconds": 86400.0,
+      "dynamics_id": "earth_moon_cr3bp"
+    }
+  ],
+  "apogee_workbench_propagation_settings": {
+    "Propagate-2": {
+      "integrator": "dopri54",
+      "relative_tolerance": 1e-09,
+      "absolute_position_tolerance_m": 0.001,
+      "absolute_velocity_tolerance_mps": 1e-06,
+      "absolute_mass_tolerance_kg": 1e-09,
+      "initial_step_s": 60.0,
+      "minimum_step_s": 0.0001,
+      "maximum_step_s": 3600.0,
+      "maximum_steps": 300000,
+      "drag_enabled": false,
+      "srp_enabled": false,
+      "spacecraft_cd": 2.2,
+      "spacecraft_cr": 1.3,
+      "drag_area_m2": 10.0,
+      "srp_area_m2": 10.0,
+      "atmosphere_model": "us76"
+    }
+  }
+}

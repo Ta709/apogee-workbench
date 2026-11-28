@@ -216,6 +216,39 @@ void handleShortcuts(AppState& app, GLFWwindow* window){
     if(ImGui::IsKeyPressed(ImGuiKey_F5)) startRun(app);
 }
 
+
+
+void helpMarker(const char* desc){
+    ImGui::SameLine(0.0f, 4.0f);
+    ImGui::TextDisabled("(?)");
+    if (ImGui::BeginItemTooltip()) {
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 40.0f);
+        ImGui::TextUnformatted(desc);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
+}
+void tip(const char* desc){ if(ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("%s", desc); }
+void fieldNote(const char* text){ ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.65f,0.70f,0.78f,1.0f)); ImGui::TextWrapped("%s", text); ImGui::PopStyleColor(); }
+
+std::vector<std::filesystem::path> discoverSampleMissions(){
+    std::vector<std::filesystem::path> out;
+    namespace fs = std::filesystem;
+    std::vector<fs::path> roots = {fs::current_path()/"samples", fs::current_path().parent_path()/"samples"};
+    try { roots.push_back(fs::path(fs::current_path())/".."/"samples"); } catch(...) {}
+    for (const auto& root : roots) {
+        std::error_code ec;
+        if (!fs::exists(root, ec) || !fs::is_directory(root, ec)) continue;
+        for (const auto& e : fs::directory_iterator(root, ec)) {
+            if (ec) break;
+            if (e.is_regular_file(ec) && e.path().extension() == ".json") out.push_back(e.path());
+        }
+        if (!out.empty()) break;
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
 void handleDialogs(AppState& app){
     if(app.requestNew){ ImGui::OpenPopup("New Mission"); app.requestNew=false; }
     if(app.requestOpen){ ImGui::OpenPopup("Open Mission"); app.requestOpen=false; std::snprintf(app.pathBuf,sizeof(app.pathBuf),"C:\\\\Users\\\\comp\\\\CODE\\\\Apogee Workbench\\\\mission.json"); }
@@ -234,69 +267,143 @@ void drawTopBar(AppState& app, GLFWwindow* window){
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8,6));
     ImGui::Begin("##TopBar", nullptr, f);
     if(ImGui::BeginMenuBar()){
-        if(ImGui::BeginMenu("File")){ if(ImGui::MenuItem("New","Ctrl+N")) app.requestNew=true; if(ImGui::MenuItem("Open...","Ctrl+O")) app.requestOpen=true; if(ImGui::MenuItem("Save","Ctrl+S")){ if(app.filePath){ try{ saveMissionJson(app.mission,*app.filePath); app.dirty=false; app.status="Saved."; }catch(...){} } else app.requestSaveAs=true; } if(ImGui::MenuItem("Save As...")) app.requestSaveAs=true; ImGui::Separator(); if(ImGui::MenuItem("Exit","Ctrl+Q")) glfwSetWindowShouldClose(window,GLFW_TRUE); ImGui::EndMenu(); }
+        if(ImGui::BeginMenu("File")){
+            if(ImGui::MenuItem("New","Ctrl+N")) app.requestNew=true;
+            if(ImGui::MenuItem("Open...","Ctrl+O")) app.requestOpen=true;
+            if(ImGui::BeginMenu("Open Sample...")){
+                auto samples = discoverSampleMissions();
+                if(samples.empty()) { ImGui::TextDisabled("No samples found in ./samples"); }
+                for(const auto& sp : samples){
+                    std::string label = sp.filename().string();
+                    if(ImGui::MenuItem(label.c_str())){
+                        try {
+                            app.mission = loadMissionJson(sp);
+                            app.filePath.reset();
+                            app.dirty=false; app.run.result.reset(); app.selectedSegment=-1; app.run.error.clear();
+                            app.plotT.clear(); app.plotR.clear(); app.plotV.clear(); app.plotMass.clear(); app.scene.clear();
+                            app.status = "Loaded sample: " + label; app.statusError=false; app.console.push_back(app.status);
+                        } catch(const std::exception& e){ app.status = std::string("Sample load failed: ") + e.what(); app.statusError=true; app.console.push_back(app.status); }
+                    }
+                    if(ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Load sample mission: %s\nStartup remains blank by default; samples are loaded only on user action.", sp.filename().string().c_str());
+                }
+                ImGui::EndMenu();
+            }
+            if(ImGui::MenuItem("Save","Ctrl+S")){ if(app.filePath){ try{ saveMissionJson(app.mission,*app.filePath); app.dirty=false; app.status="Saved."; }catch(const std::exception& e){ app.status=e.what(); app.statusError=true;} } else app.requestSaveAs=true; }
+            if(ImGui::MenuItem("Save As...")) app.requestSaveAs=true;
+            ImGui::Separator();
+            if(ImGui::MenuItem("Exit","Ctrl+Q")) glfwSetWindowShouldClose(window,GLFW_TRUE);
+            ImGui::EndMenu();
+        }
         if(ImGui::BeginMenu("Run")){ if(ImGui::MenuItem("Execute","F5")) startRun(app); if(ImGui::MenuItem("Porkchop")) startPorkchop(app); ImGui::EndMenu(); }
         if(ImGui::BeginMenu("View")){ ImGui::MenuItem("Rotating frame",nullptr,&app.camera.rotatingFrame); ImGui::EndMenu(); }
         if(ImGui::BeginMenu("Help")){ if(ImGui::MenuItem("About")) app.showAbout=true; ImGui::EndMenu(); }
         ImGui::EndMenuBar();
     }
     ImGui::SetCursorPosY(8);
-    if(ImGui::Button("Execute")) startRun(app); ImGui::SameLine();
-    ImGui::SetNextItemWidth(260); ImGui::InputTextWithHint("##cmd","Command search...", app.commandBuf, sizeof(app.commandBuf)); ImGui::SameLine();
-    ImGui::TextDisabled("Time Zoom"); ImGui::SameLine();
-    static float timeZoom=1.0f; ImGui::SetNextItemWidth(160); ImGui::SliderFloat("##tz",&timeZoom,0.1f,10.0f,"%.2fx"); ImGui::SameLine();
+    if(ImGui::Button("Execute (F5)")) startRun(app);
+    tip("Execute (F5): Runs the full mission asynchronously. The UI stays responsive while propagation, solvers, and targeters execute.");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(240);
+    ImGui::InputTextWithHint("##cmd","Command search (future use)...", app.commandBuf, sizeof(app.commandBuf));
+    tip("Command Search: Reserved command palette field. Currently stores text only; use File/Run menus for actions.");
+    ImGui::SameLine();
+    ImGui::TextDisabled("Time Zoom [x]");
+    tip("Time Zoom [x]: Visual timeline scaling for plot/time inspection. Does not change physics; 1.00x is normal.");
+    ImGui::SameLine();
+    static float timeZoom=1.0f; ImGui::SetNextItemWidth(150); ImGui::SliderFloat("##tz",&timeZoom,0.1f,10.0f,"%.2fx");
+    tip("Time Zoom [x]: 0.1x compresses time, 10x expands. Typical use 0.5x-2x for inspection.");
+    ImGui::SameLine();
     ImGui::TextDisabled("| Frame: %s", app.camera.rotatingFrame?"CR3BP rotating":"Inertial/J2000");
+    tip("Display Frame: Inertial/J2000 shows non-rotating inertial view. CR3BP rotating locks display to synodic rotating frame for Earth-Moon CR3BP visualization.");
     ImGui::End();
     ImGui::PopStyleVar();
 }
 
 void drawIterations(AppState& app){
     ImGui::Begin("Iterations Control / Function Values");
+    ImGui::BeginChild("iter_scroll", ImVec2(0,0), false, ImGuiWindowFlags_AlwaysVerticalScrollbar);
     ImGui::TextDisabled("ITERATIONS CONTROL"); ImGui::Separator();
+    fieldNote("Run the active mission or compute a porkchop grid. Nothing runs until you click Execute/Run.");
     if(app.run.running.load()) ImGui::TextColored(ImVec4(1,0.8f,0.2f,1),"Running mission...");
-    else if(ImGui::Button("Run Mission", ImVec2(-1,0))) startRun(app);
-    if(ImGui::Button("Compute Porkchop", ImVec2(-1,0))) startPorkchop(app);
+    else if(ImGui::Button("Run Mission [F5]", ImVec2(-1,0))) startRun(app);
+    tip("Run Mission [F5]: Executes all mission segments in order using the selected integrator and dynamics. Typical run: milliseconds to seconds depending on duration and tolerances.");
+    if(ImGui::Button("Compute Porkchop Grid", ImVec2(-1,0))) startPorkchop(app);
+    tip("Compute Porkchop Grid: Builds a departure/arrival Lambert delta-v grid for the configured bodies and date windows. Useful for transfer planning; lower C3/Δv regions are usually easier.");
+    if(ImGui::Button("Clear Run Result", ImVec2(-1,0))){ app.run.result.reset(); app.run.error.clear(); app.plotT.clear(); app.plotR.clear(); app.plotV.clear(); app.plotMass.clear(); app.scene.clear(); app.status="Run result cleared."; app.statusError=false; }
+    tip("Clear Run Result: Removes current samples/plots/events from the UI. It does not delete mission segments or JSON files.");
+
     ImGui::Separator(); ImGui::TextDisabled("FUNCTION VALUES");
     if(app.run.result){
-        ImGui::TextWrapped("Samples: %zu", app.run.result->samples.size());
-        ImGui::TextWrapped("Accepted: %zu", app.run.result->statistics.accepted_steps);
-        ImGui::TextWrapped("Rejected: %zu", app.run.result->statistics.rejected_steps);
-        ImGui::TextWrapped("Deriv evals: %zu", app.run.result->statistics.derivative_evaluations);
-        ImGui::TextWrapped("Events: %zu", app.run.result->events.size());
+        if(ImGui::BeginTable("fv",2,ImGuiTableFlags_RowBg|ImGuiTableFlags_BordersInnerV|ImGuiTableFlags_SizingStretchProp)){
+            ImGui::TableSetupColumn("Metric", ImGuiTableColumnFlags_WidthStretch, 0.62f);
+            ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 0.38f);
+            ImGui::TableHeadersRow();
+            auto row=[&](const char* k, const std::string& v, const char* t){ ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(k); tip(t); ImGui::TableSetColumnIndex(1); ImGui::TextWrapped("%s", v.c_str()); };
+            row("Samples [count]", std::to_string(app.run.result->samples.size()), "Samples [count]: Number of stored trajectory states. More samples give smoother plots but use more memory.");
+            row("Accepted Steps [count]", std::to_string(app.run.result->statistics.accepted_steps), "Accepted Steps [count]: Integrator steps that met error tolerances. Higher means more work or tighter tolerances.");
+            row("Rejected Steps [count]", std::to_string(app.run.result->statistics.rejected_steps), "Rejected Steps [count]: Steps retried because error was too large. Some are normal; many indicate stiff dynamics or tight tolerances.");
+            row("Derivative Evals [count]", std::to_string(app.run.result->statistics.derivative_evaluations), "Derivative Evaluations [count]: Number of dynamics/right-hand-side calls. Main cost driver for propagation.");
+            row("Events [count]", std::to_string(app.run.result->events.size()), "Events [count]: Recorded mission/propagation events (segment ends, CR3BP markers, etc.).");
+            row("Targeter Iters [count]", std::to_string(app.run.result->targeterHistory.size()), "Targeter Iterations [count]: Total recorded targeter trial points. Use Convergence tab to inspect residual reduction.");
+            ImGui::EndTable();
+        }
+        if(!app.run.result->targeterDiagnostics.empty()){
+            ImGui::Spacing(); ImGui::TextDisabled("Targeter Diagnostics"); tip("Targeter Diagnostics: Per-targeter status such as converged, skipped, or max_iterations.");
+            ImGui::TextWrapped("%s", app.run.result->targeterDiagnostics.c_str());
+        }
     } else {
         ImGui::TextWrapped("No run data. Execute mission to populate values.");
+        fieldNote("Tip: Add an Initial State and a Propagate segment, then press Execute.");
     }
+    ImGui::EndChild();
     ImGui::End();
 }
 
 void drawSegments(AppState& app){
     ImGui::Begin("Segments / Plots");
+    ImGui::BeginChild("seg_scroll", ImVec2(0,0), false, ImGuiWindowFlags_AlwaysVerticalScrollbar);
     ImGui::TextDisabled("SEGMENTS"); ImGui::Separator();
-    if(ImGui::SmallButton("+Initial")) addSegment(app, InitialState{}); ImGui::SameLine();
-    if(ImGui::SmallButton("+Prop")) addSegment(app, Propagate{}); ImGui::SameLine();
+    fieldNote("Build a mission in order: Initial State, then Propagate/Maneuver/Targeter segments.");
+    if(ImGui::SmallButton("+Initial")) addSegment(app, InitialState{});
+    tip("+Initial: Creates an initial spacecraft state (epoch, frame, position, velocity, mass). Exactly one Initial State is typically the first segment.");
+    ImGui::SameLine();
+    if(ImGui::SmallButton("+Prop")) addSegment(app, Propagate{});
+    tip("+Prop: Adds a propagation segment that advances time using selected dynamics/integrator. Duration can be positive or negative depending on model use.");
+    ImGui::SameLine();
     if(ImGui::SmallButton("+Imp")) addSegment(app, Impulse{});
+    tip("+Imp: Instantaneous delta-v maneuver. Changes velocity immediately and uses Isp for ideal-rocket mass change.");
     ImGui::SameLine();
     if(ImGui::SmallButton("+Burn")) addSegment(app, FiniteBurn{});
+    tip("+Burn: Continuous thrust over time. Uses thrust [N], Isp [s], duration [s], and direction; mass depletes during burn.");
     ImGui::SameLine();
     if(ImGui::SmallButton("+Tgt")) addSegment(app, Targeter{});
-    ImGui::BeginChild("seglist", ImVec2(0,180), true);
+    tip("+Tgt: Differential-correction targeter. Adjusts a selected variable to drive an objective residual toward target within tolerance.");
+
+    float listH = std::max(140.0f, ImGui::GetContentRegionAvail().y * 0.38f);
+    ImGui::BeginChild("seglist", ImVec2(0,listH), true, ImGuiWindowFlags_AlwaysVerticalScrollbar);
     for(int i=0;i<(int)app.mission.segments.size();++i){
-        auto& s=app.mission.segments[i];
+        auto& seg=app.mission.segments[i];
         bool sel = app.selectedSegment==i;
         bool hasRun = app.run.result && !app.run.result->samples.empty();
-        ImVec4 dot = sel?ImVec4(0.3f,0.8f,1,1):(hasRun?ImVec4(0.35f,0.95f,0.45f,1):ImVec4(0.8f,0.75f,0.25f,1));
-        ImGui::TextColored(dot, "●"); ImGui::SameLine();
-        std::string label = std::to_string(i+1)+". "+segmentType(s.payload)+" - "+s.name;
+        ImVec4 dot = sel?ImVec4(0.30f,0.80f,1.0f,1.0f):(hasRun?ImVec4(0.35f,0.95f,0.45f,1.0f):ImVec4(0.85f,0.75f,0.25f,1.0f));
+        ImGui::TextColored(dot, "*"); ImGui::SameLine();
+        std::string label = std::to_string(i+1)+". "+segmentType(seg.payload)+" - "+seg.name;
         if(ImGui::Selectable(label.c_str(), sel, ImGuiSelectableFlags_None, ImVec2(0,0))) app.selectedSegment=i;
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Segment %d (%s): Click to edit parameters in Mission Config / Inspector.", i+1, segmentType(seg.payload).c_str());
     }
     ImGui::EndChild();
+
     ImGui::Separator(); ImGui::TextDisabled("PLOTS");
-    if(!app.plotT.empty() && ImPlot::BeginPlot("Quick Telemetry", ImVec2(-1,160))){
-        ImPlot::SetupAxes("t (s)", "km / km/s");
-        ImPlot::PlotLine("Radius (km)", app.plotT.data(), app.plotR.data(), (int)app.plotT.size());
-        ImPlot::PlotLine("Speed (km/s)", app.plotT.data(), app.plotV.data(), (int)app.plotT.size());
+    if(!app.plotT.empty() && ImPlot::BeginPlot("Quick Telemetry (SI display: km, km/s)", ImVec2(-1, std::max(160.0f, ImGui::GetContentRegionAvail().y - 8.0f)))){
+        ImPlot::SetupAxes("Time since first sample [s]", "Radius [km] / Speed [km/s]");
+        ImPlot::PlotLine("Radius [km]", app.plotT.data(), app.plotR.data(), (int)app.plotT.size());
+        ImPlot::PlotLine("Speed [km/s]", app.plotT.data(), app.plotV.data(), (int)app.plotT.size());
+        if(ImPlot::IsPlotHovered()) ImGui::SetTooltip("Quick Telemetry: Radius is distance from central body origin; speed is inertial velocity magnitude. Use for sanity checks after propagation.");
         ImPlot::EndPlot();
-    } else { ImGui::TextWrapped("No telemetry."); }
+    } else {
+        ImGui::TextWrapped("No telemetry. Run a mission to populate quick plots.");
+    }
+    ImGui::EndChild();
     ImGui::End();
 }
 
@@ -305,7 +412,9 @@ void drawViewport(AppState& app){
     ImGui::Begin("3D Graphics");
     ImGui::PopStyleColor();
     ImGui::TextDisabled("Frame: %s", app.camera.rotatingFrame?"CR3BP rotating":"Inertial"); ImGui::SameLine();
-    ImGui::Checkbox("Rotating", &app.camera.rotatingFrame);
+    ImGui::Checkbox("Rotating Display Frame", &app.camera.rotatingFrame);
+    tip("Rotating Display Frame: Toggles visual frame lock. Inertial/J2000 keeps axes fixed; CR3BP rotating spins display for synodic intuition. Physics data remains mission-frame.");
+    ImGui::SameLine(); ImGui::TextDisabled("| LMB orbit, wheel zoom");
     ImVec2 size = ImGui::GetContentRegionAvail();
     if(size.x < 64) size.x=64;
     if(size.y < 64) size.y=64;
@@ -339,6 +448,11 @@ void drawViewport(AppState& app){
     glBindFramebuffer(GL_FRAMEBUFFER,0);
     ImGui::SetCursorScreenPos(ImGui::GetItemRectMin());
     ImGui::Image((ImTextureID)(intptr_t)colorTex, size, ImVec2(0,1), ImVec2(1,0));
+    // HUD overlay kept clear of edges/bars
+    ImVec2 pmin = ImGui::GetItemRectMin();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddText(ImVec2(pmin.x+12, pmin.y+10), IM_COL32(200,210,220,220), "3D View: orbit/pan/zoom | XYZ markers offset for readability");
+    dl->AddText(ImVec2(pmin.x+12, pmin.y+28), IM_COL32(255,120,120,220), "X"); dl->AddText(ImVec2(pmin.x+28, pmin.y+28), IM_COL32(120,255,120,220), "Y"); dl->AddText(ImVec2(pmin.x+44, pmin.y+28), IM_COL32(120,170,255,220), "Z");
     ImGui::End();
 }
 
@@ -346,56 +460,79 @@ void drawBottomPanels(AppState& app){
     ImGui::Begin("Console / Porkchop / Convergence");
     if(ImGui::BeginTabBar("bottom")){
         if(ImGui::BeginTabItem("Console")){
-            ImGui::BeginChild("consolelog", ImVec2(0,0), true);
+            ImGui::BeginChild("consolelog", ImVec2(0,0), true, ImGuiWindowFlags_AlwaysVerticalScrollbar);
+            if(app.console.empty()) ImGui::TextDisabled("Console is empty. Run a mission or load a sample.");
             for(const auto& l: app.console) ImGui::TextWrapped("%s", l.c_str());
             if(ImGui::GetScrollY() >= ImGui::GetScrollMaxY()) ImGui::SetScrollHereY(1.0f);
             ImGui::EndChild();
             ImGui::EndTabItem();
         }
         if(ImGui::BeginTabItem("Porkchop")){
-            ImGui::SetNextItemWidth(100); ImGui::InputInt("DepN",&app.pork.depN); ImGui::SameLine();
-            ImGui::SetNextItemWidth(100); ImGui::InputInt("ArrN",&app.pork.arrN); ImGui::SameLine();
-            ImGui::SetNextItemWidth(120); ImGui::InputDouble("Dep0d",&app.pork.dep0,0,0,"%.1f"); ImGui::SameLine();
-            ImGui::SetNextItemWidth(120); ImGui::InputDouble("Arr0d",&app.pork.arr0,0,0,"%.1f");
-            if(!app.pork.running.load() && ImGui::Button("Compute")) startPorkchop(app);
+            ImGui::BeginChild("pork_scroll", ImVec2(0,0), false, ImGuiWindowFlags_AlwaysVerticalScrollbar);
+            fieldNote("Porkchop: scans departure/arrival windows and estimates Lambert transfer Δv. Click a valid cell to apply departure Δv to an Impulse segment.");
+            ImGui::SetNextItemWidth(110); ImGui::InputInt("Departure Samples [count]",&app.pork.depN);
+            tip("Departure Samples [count]: Number of departure grid points. Typical 12-48. More points = finer plot but slower compute.");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(110); ImGui::InputInt("Arrival Samples [count]",&app.pork.arrN);
+            tip("Arrival Samples [count]: Number of arrival grid points. Typical 12-48.");
+            ImGui::SetNextItemWidth(140); ImGui::InputDouble("Departure Start [days]",&app.pork.dep0,0,0,"%.1f");
+            tip("Departure Start [days]: Start of departure window in mission-relative days (UI convention for this grid). Example: 0 for now.");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(140); ImGui::InputDouble("Departure Span [days]",&app.pork.depSpan,0,0,"%.1f");
+            tip("Departure Span [days]: Width of departure search window. Typical Earth-Mars 200-400 days.");
+            ImGui::SetNextItemWidth(140); ImGui::InputDouble("Arrival Start [days]",&app.pork.arr0,0,0,"%.1f");
+            tip("Arrival Start [days]: Start of arrival window in days. Must be after departure for a physical transfer.");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(140); ImGui::InputDouble("Arrival Span [days]",&app.pork.arrSpan,0,0,"%.1f");
+            tip("Arrival Span [days]: Width of arrival search window. Typical Earth-Mars 200-500 days.");
+            if(!app.pork.running.load() && ImGui::Button("Compute Porkchop")) startPorkchop(app);
+            tip("Compute Porkchop: Runs asynchronous Lambert grid evaluation. UI remains responsive; result appears when complete.");
             if(app.pork.running.load()) { ImGui::SameLine(); ImGui::TextColored(ImVec4(1,0.8f,0.2f,1),"Computing..."); }
             if(app.pork.has && !app.pork.heat.empty()){
                 static ImPlotColormap map = ImPlotColormap_Viridis;
                 ImPlot::PushColormap(map);
-                if(ImPlot::BeginPlot("Delta-V Porkchop (m/s)", ImVec2(-1,260))){
-                    ImPlot::SetupAxes("Arrival sample","Departure sample");
-                    ImPlot::PlotHeatmap("dv", app.pork.heat.data(), (int)app.pork.result.departure_count, (int)app.pork.result.arrival_count, app.pork.minDV, app.pork.maxDV, nullptr, ImPlotPoint(0,0), ImPlotPoint((double)app.pork.result.arrival_count,(double)app.pork.result.departure_count));
+                ImVec2 plotSize(-ImGui::GetStyle().ScrollbarSize - 80.0f, std::max(220.0f, ImGui::GetContentRegionAvail().y - 30.0f));
+                if(ImPlot::BeginPlot("Delta-V Porkchop [m/s]", plotSize)){
+                    ImPlot::SetupAxes("Arrival sample [index]","Departure sample [index]");
+                    ImPlot::PlotHeatmap("Δv [m/s]", app.pork.heat.data(), (int)app.pork.result.departure_count, (int)app.pork.result.arrival_count, app.pork.minDV, app.pork.maxDV, nullptr, ImPlotPoint(0,0), ImPlotPoint((double)app.pork.result.arrival_count,(double)app.pork.result.departure_count));
                     if(ImPlot::IsPlotHovered() && ImGui::IsMouseClicked(0)){
                         ImPlotPoint p = ImPlot::GetPlotMousePos();
                         int a = std::clamp((int)p.x, 0, (int)app.pork.result.arrival_count-1);
                         int d = std::clamp((int)p.y, 0, (int)app.pork.result.departure_count-1);
                         app.pork.selDep=d; app.pork.selArr=a; applyPorkchopSelection(app);
                     }
+                    if(ImPlot::IsPlotHovered()) ImGui::SetTooltip("Porkchop Heatmap: Color = total transfer Δv [m/s]. Lower is usually cheaper. Click a cell to apply its Lambert departure Δv to an Impulse segment.");
                     ImPlot::EndPlot();
                 }
-                ImPlot::ColormapScale("m/s", app.pork.minDV, app.pork.maxDV, ImVec2(60,260));
+                ImGui::SameLine();
+                ImPlot::ColormapScale("dV [m/s]", app.pork.minDV, app.pork.maxDV, ImVec2(70, plotSize.y));
                 ImPlot::PopColormap();
-                if(app.pork.selDep>=0) ImGui::TextWrapped("Selected dep=%d arr=%d", app.pork.selDep, app.pork.selArr);
+                if(app.pork.selDep>=0) ImGui::TextWrapped("Selected cell: departure=%d, arrival=%d. Applied to transfer impulse if valid.", app.pork.selDep, app.pork.selArr);
             } else {
-                ImGui::TextWrapped("No porkchop computed. Set departure/arrival windows and click Compute.");
+                ImGui::TextWrapped("No porkchop computed. Set departure/arrival windows and click Compute Porkchop.");
             }
             if(!app.pork.error.empty()) ImGui::TextColored(ImVec4(1,0.4f,0.4f,1),"%s", app.pork.error.c_str());
+            ImGui::EndChild();
             ImGui::EndTabItem();
         }
         if(ImGui::BeginTabItem("Convergence")){
+            ImGui::BeginChild("conv_scroll", ImVec2(0,0), false, ImGuiWindowFlags_AlwaysVerticalScrollbar);
+            fieldNote("Convergence: shows targeter residual magnitude per iteration. Lower residual means closer to the target.");
             if(app.run.result && !app.run.result->targeterHistory.empty()){
                 std::vector<double> xs, ys;
-                for(const auto& h: app.run.result->targeterHistory){ xs.push_back((double)h.iteration); ys.push_back(std::abs(h.residual)); }
-                if(ImPlot::BeginPlot("Targeter Residual Norm", ImVec2(-1,-1))){
-                    ImPlot::SetupAxes("Iteration","|Residual|");
+                for(const auto& h: app.run.result->targeterHistory){ xs.push_back((double)h.iteration); ys.push_back(std::max(1e-16, std::abs(h.residual))); }
+                if(ImPlot::BeginPlot("Targeter Residual Norm |f(x)|", ImVec2(-1,-1))){
+                    ImPlot::SetupAxes("Iteration [count]","|Residual| [objective units]");
                     ImPlot::SetupAxisScale(ImAxis_Y1, ImPlotScale_Log10);
-                    ImPlot::PlotLine("residual", xs.data(), ys.data(), (int)xs.size());
-                    ImPlot::PlotScatter("residual pts", xs.data(), ys.data(), (int)xs.size());
+                    ImPlot::PlotLine("Residual", xs.data(), ys.data(), (int)xs.size());
+                    ImPlot::PlotScatter("Residual Points", xs.data(), ys.data(), (int)xs.size());
+                    if(ImPlot::IsPlotHovered()) ImGui::SetTooltip("Targeter Convergence: log-scale residual norm. A downward trend indicates convergence; flat/noisy may need better initial guess, perturbation, or tolerance.");
                     ImPlot::EndPlot();
                 }
             } else {
                 ImGui::TextWrapped("No targeter convergence history. Run a mission with a Targeter segment.");
             }
+            ImGui::EndChild();
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();
@@ -405,57 +542,193 @@ void drawBottomPanels(AppState& app){
 
 bool inputD(const char* label,double& v,const char* fmt="%.6g"){ ImGui::SetNextItemWidth(-FLT_MIN); return ImGui::InputDouble(label,&v,0,0,fmt); }
 
+static bool inputDoubleField(const char* label, double& v, const char* unit, const char* tooltip, const char* fmt="%.6g"){
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(0);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextWrapped("%s", label);
+    if(unit && *unit){ ImGui::SameLine(0,4); ImGui::TextDisabled("[%s]", unit); }
+    if(ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("%s", tooltip);
+    ImGui::TableSetColumnIndex(1);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    std::string id = std::string("##") + label;
+    bool changed = ImGui::InputDouble(id.c_str(), &v, 0, 0, fmt);
+    if(ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("%s", tooltip);
+    return changed;
+}
+static bool inputIntField(const char* label, int& v, const char* unit, const char* tooltip){
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(0); ImGui::AlignTextToFramePadding(); ImGui::TextWrapped("%s", label);
+    if(unit && *unit){ ImGui::SameLine(0,4); ImGui::TextDisabled("[%s]", unit); }
+    if(ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("%s", tooltip);
+    ImGui::TableSetColumnIndex(1); ImGui::SetNextItemWidth(-FLT_MIN);
+    std::string id = std::string("##") + label;
+    bool changed = ImGui::InputInt(id.c_str(), &v);
+    if(ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("%s", tooltip);
+    return changed;
+}
+static bool inputTextField(const char* label, std::string& v, const char* tooltip){
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(0); ImGui::AlignTextToFramePadding(); ImGui::TextWrapped("%s", label);
+    if(ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("%s", tooltip);
+    ImGui::TableSetColumnIndex(1); ImGui::SetNextItemWidth(-FLT_MIN);
+    char buf[512]; std::snprintf(buf,sizeof(buf), "%s", v.c_str());
+    std::string id = std::string("##") + label;
+    bool changed = ImGui::InputText(id.c_str(), buf, sizeof(buf));
+    if(changed) v = buf;
+    if(ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("%s", tooltip);
+    return changed;
+}
+static bool checkboxField(const char* label, bool& v, const char* tooltip){
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(0); ImGui::AlignTextToFramePadding(); ImGui::TextWrapped("%s", label);
+    if(ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("%s", tooltip);
+    ImGui::TableSetColumnIndex(1);
+    std::string id = std::string("##") + label;
+    bool changed = ImGui::Checkbox(id.c_str(), &v);
+    if(ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("%s", tooltip);
+    return changed;
+}
+
 void drawInspector(AppState& app){
     ImGui::Begin("Mission Config / Inspector");
+    const float pad = ImGui::GetStyle().WindowPadding.x + ImGui::GetStyle().ScrollbarSize + 8.0f;
+    ImGui::BeginChild("inspector_scroll", ImVec2(0,0), false, ImGuiWindowFlags_AlwaysVerticalScrollbar);
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(8,6));
+
     if(ImGui::CollapsingHeader("Mission Config", ImGuiTreeNodeFlags_DefaultOpen)){
-        char n[256]; std::snprintf(n,sizeof(n),"%s",app.mission.name.c_str()); ImGui::SetNextItemWidth(-FLT_MIN); if(ImGui::InputText("Name",n,sizeof(n))){ app.mission.name=n; app.dirty=true; }
-        char d[1024]; std::snprintf(d,sizeof(d),"%s",app.mission.description.c_str()); ImGui::SetNextItemWidth(-FLT_MIN); if(ImGui::InputTextMultiline("Description",d,sizeof(d),ImVec2(-FLT_MIN,60))){ app.mission.description=d; app.dirty=true; }
+        fieldNote("Mission metadata and global inspection. This does not change physics unless you edit segment parameters.");
+        if(ImGui::BeginTable("mission_cfg", 2, ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_RowBg|ImGuiTableFlags_BordersInnerV)){
+            ImGui::TableSetupColumn("Field", ImGuiTableColumnFlags_WidthStretch, 0.42f);
+            ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 0.58f);
+            bool changed = false;
+            changed |= inputTextField("Mission Name", app.mission.name, "Mission Name: Human-readable label for this mission file. Example: 'LEO to GEO Hohmann'.");
+            ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0); ImGui::AlignTextToFramePadding(); ImGui::TextWrapped("Description");
+            tip("Description: Optional notes about assumptions, frame, date, or intent. Helpful for beginners when reopening files.");
+            ImGui::TableSetColumnIndex(1); ImGui::SetNextItemWidth(-FLT_MIN);
+            char d[1024]; std::snprintf(d,sizeof(d),"%s",app.mission.description.c_str());
+            if(ImGui::InputTextMultiline("##Description",d,sizeof(d),ImVec2(-FLT_MIN,72))){ app.mission.description=d; changed=true; }
+            tip("Description: Optional notes. Example: 'ISS-like LEO with J2/J4 and drag'.");
+            ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0); ImGui::TextWrapped("Status"); ImGui::TableSetColumnIndex(1);
+            ImGui::TextWrapped("%s", app.status.c_str());
+            tip("Status: Latest workbench message. Errors appear here and in Console tab.");
+            if(changed) app.dirty=true;
+            ImGui::EndTable();
+        }
+        ImGui::Dummy(ImVec2(0,4));
     }
-    if(app.selectedSegment<0 || app.selectedSegment>=(int)app.mission.segments.size()){ ImGui::TextWrapped("Select a segment from Segments / Plots."); ImGui::End(); return; }
+
+    ImGui::Dummy(ImVec2(0,2));
+    if(app.selectedSegment<0 || app.selectedSegment>=(int)app.mission.segments.size()){
+        ImGui::TextWrapped("Select a segment from Segments / Plots to inspect and edit parameters.");
+        fieldNote("Tip: Start with +Initial, then +Prop. For transfers, add +Imp or +Burn and optionally +Tgt.");
+        ImGui::PopStyleVar();
+        ImGui::EndChild();
+        ImGui::End();
+        return;
+    }
+
     auto& seg = app.mission.segments[app.selectedSegment];
     if(ImGui::CollapsingHeader("Segment Config", ImGuiTreeNodeFlags_DefaultOpen)){
-        char nameBuf[256]; std::snprintf(nameBuf,sizeof(nameBuf),"%s",seg.name.c_str()); ImGui::SetNextItemWidth(-FLT_MIN); if(ImGui::InputText("Segment Name",nameBuf,sizeof(nameBuf))){ seg.name=nameBuf; app.dirty=true; }
-        ImGui::TextWrapped("Type: %s", segmentType(seg.payload).c_str());
-        ImGui::TextWrapped("ID: %s", seg.id.c_str());
+        if(ImGui::BeginTable("seg_cfg",2,ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_RowBg|ImGuiTableFlags_BordersInnerV)){
+            ImGui::TableSetupColumn("Field", ImGuiTableColumnFlags_WidthStretch, 0.42f);
+            ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 0.58f);
+            bool changed=false;
+            changed |= inputTextField("Segment Name", seg.name, "Segment Name: Friendly label. Example: 'LEO Coast', 'TMI Burn', 'Target Periapsis'.");
+            ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0); ImGui::TextWrapped("Segment Type"); tip("Segment Type: Defines behavior. Initial State sets state; Propagate advances time; Impulse/Finite Burn change velocity; Targeter solves a variable.");
+            ImGui::TableSetColumnIndex(1); ImGui::TextWrapped("%s", segmentType(seg.payload).c_str());
+            ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0); ImGui::TextWrapped("Segment ID"); tip("Segment ID: Stable internal identifier used by persistence and mission execution trace.");
+            ImGui::TableSetColumnIndex(1); ImGui::TextWrapped("%s", seg.id.c_str());
+            if(changed) app.dirty=true;
+            ImGui::EndTable();
+        }
     }
+
     bool changed=false;
     if(ImGui::CollapsingHeader("Parameters", ImGuiTreeNodeFlags_DefaultOpen)){
-        ImGui::BeginChild("params", ImVec2(0,0), false, ImGuiWindowFlags_AlwaysVerticalScrollbar);
-        std::visit([&](auto& p){
-            using T=std::decay_t<decltype(p)>;
-            if constexpr(std::is_same_v<T,InitialState>){
-                changed|=inputD("Epoch TDB (s)",p.epochTdbSeconds); char c[64],f[64]; std::snprintf(c,sizeof(c),"%s",p.center.c_str()); std::snprintf(f,sizeof(f),"%s",p.frame.c_str());
-                ImGui::SetNextItemWidth(-FLT_MIN); if(ImGui::InputText("Center",c,sizeof(c))){p.center=c;changed=true;} ImGui::SetNextItemWidth(-FLT_MIN); if(ImGui::InputText("Frame",f,sizeof(f))){p.frame=f;changed=true;}
-                changed|=inputD("X (m)",p.xMeters); changed|=inputD("Y (m)",p.yMeters); changed|=inputD("Z (m)",p.zMeters);
-                changed|=inputD("VX (m/s)",p.vxMetersPerSecond); changed|=inputD("VY (m/s)",p.vyMetersPerSecond); changed|=inputD("VZ (m/s)",p.vzMetersPerSecond);
-                changed|=inputD("Mass (kg)",p.massKilograms);
-            } else if constexpr(std::is_same_v<T,Propagate>){
-                changed|=inputD("Duration (s)",p.durationSeconds); char dyn[128], integ[32], atm[32]; std::snprintf(dyn,sizeof(dyn),"%s",p.dynamicsId.c_str()); std::snprintf(integ,sizeof(integ),"%s",p.integrator.c_str()); std::snprintf(atm,sizeof(atm),"%s",p.atmosphereModel.c_str());
-                ImGui::SetNextItemWidth(-FLT_MIN); if(ImGui::InputText("Dynamics",dyn,sizeof(dyn))){p.dynamicsId=dyn;changed=true;}
-                ImGui::SetNextItemWidth(-FLT_MIN); if(ImGui::InputText("Integrator (dopri54/pd78)",integ,sizeof(integ))){p.integrator=integ;changed=true;}
-                changed|=inputD("Rel tol",p.relativeTolerance,"%.3e"); changed|=inputD("Abs pos (m)",p.absolutePositionToleranceMeters,"%.3e"); changed|=inputD("Abs vel (m/s)",p.absoluteVelocityToleranceMetersPerSecond,"%.3e");
-                changed|=inputD("Min step (s)",p.minimumStepSeconds,"%.3e"); changed|=inputD("Max step (s)",p.maximumStepSeconds); ImGui::SetNextItemWidth(-FLT_MIN); changed|=ImGui::InputInt("Max steps",&p.maximumSteps);
-                changed|=ImGui::Checkbox("Drag enabled",&p.dragEnabled); ImGui::SameLine(); changed|=ImGui::Checkbox("SRP enabled",&p.srpEnabled);
-                changed|=inputD("Cd",p.spacecraftCd); changed|=inputD("Drag area (m2)",p.dragAreaM2); changed|=inputD("Cr",p.spacecraftCr); changed|=inputD("SRP area (m2)",p.srpAreaM2);
-                ImGui::SetNextItemWidth(-FLT_MIN); if(ImGui::InputText("Atmosphere (us76/exp)",atm,sizeof(atm))){p.atmosphereModel=atm;changed=true;}
-            } else if constexpr(std::is_same_v<T,Impulse>){
-                char f[64]; std::snprintf(f,sizeof(f),"%s",p.frame.c_str()); ImGui::SetNextItemWidth(-FLT_MIN); if(ImGui::InputText("Frame",f,sizeof(f))){p.frame=f;changed=true;}
-                changed|=inputD("DVX (m/s)",p.dvxMetersPerSecond); changed|=inputD("DVY (m/s)",p.dvyMetersPerSecond); changed|=inputD("DVZ (m/s)",p.dvzMetersPerSecond); changed|=inputD("Isp (s)",p.specificImpulseSeconds);
-            } else if constexpr(std::is_same_v<T,FiniteBurn>){
-                changed|=inputD("Thrust (N)",p.thrustNewtons); changed|=inputD("Isp (s)",p.specificImpulseSeconds); changed|=inputD("Duration (s)",p.durationSeconds);
-                char f[64]; std::snprintf(f,sizeof(f),"%s",p.frame.c_str()); ImGui::SetNextItemWidth(-FLT_MIN); if(ImGui::InputText("Frame",f,sizeof(f))){p.frame=f;changed=true;}
-                changed|=inputD("Dir X",p.directionX); changed|=inputD("Dir Y",p.directionY); changed|=inputD("Dir Z",p.directionZ);
-            } else if constexpr(std::is_same_v<T,Targeter>){
-                char obj[64], var[64]; std::snprintf(obj,sizeof(obj),"%s",p.objective.c_str()); std::snprintf(var,sizeof(var),"%s",p.variable.c_str());
-                ImGui::SetNextItemWidth(-FLT_MIN); if(ImGui::InputText("Objective",obj,sizeof(obj))){p.objective=obj;changed=true;}
-                ImGui::SetNextItemWidth(-FLT_MIN); if(ImGui::InputText("Variable",var,sizeof(var))){p.variable=var;changed=true;}
-                changed|=inputD("Target value",p.targetValue); changed|=inputD("Tolerance",p.tolerance,"%.3e"); ImGui::SetNextItemWidth(-FLT_MIN); changed|=ImGui::InputInt("Max iterations",&p.maximumIterations); changed|=inputD("Perturbation",p.perturbation,"%.3e");
-            }
-        }, seg.payload);
-        if(ImGui::Button("Delete Segment", ImVec2(-FLT_MIN,0))){ app.mission.segments.erase(app.mission.segments.begin()+app.selectedSegment); app.selectedSegment=-1; app.dirty=true; }
+        ImGui::BeginChild("params_detail", ImVec2(0, std::max(260.0f, ImGui::GetContentRegionAvail().y - pad)), true, ImGuiWindowFlags_AlwaysVerticalScrollbar);
+        if(ImGui::BeginTable("params_tbl2",2,ImGuiTableFlags_SizingStretchProp|ImGuiTableFlags_RowBg|ImGuiTableFlags_BordersInnerV|ImGuiTableFlags_PadOuterX)){
+            ImGui::TableSetupColumn("Parameter", ImGuiTableColumnFlags_WidthStretch, 0.45f);
+            ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 0.55f);
+            std::visit([&](auto& p){
+                using T=std::decay_t<decltype(p)>;
+                if constexpr(std::is_same_v<T,InitialState>){
+                    changed|=inputDoubleField("Epoch", p.epochTdbSeconds, "s TDB", "Epoch [s TDB]: Mission time in Barycentric Dynamical Time seconds. This sets the reference time for the initial state. Example: 0.0. Changing it shifts the whole timeline.", "%.9g");
+                    changed|=inputTextField("Center Body", p.center, "Center Body: Central body/origin for state and propagation (e.g., Earth, Moon, Sun). Use Earth for LEO/GEO, Sun for heliocentric transfers.");
+                    changed|=inputTextField("Reference Frame", p.frame, "Reference Frame: Coordinate frame for state vectors. Common: J2000 (inertial), EarthFixed/ECEF (rotating Earth), or model-specific frames. J2000 is typical for orbit design.");
+                    changed|=inputDoubleField("Position X", p.xMeters, "m", "Position X [m]: Cartesian X component of spacecraft position from center body in selected frame. LEO radius magnitude is ~6.7e6 m.", "%.9g");
+                    changed|=inputDoubleField("Position Y", p.yMeters, "m", "Position Y [m]: Cartesian Y position component. Together with X,Z defines orbit size/orientation.", "%.9g");
+                    changed|=inputDoubleField("Position Z", p.zMeters, "m", "Position Z [m]: Cartesian Z position component. Nonzero Z with X/Y can create inclination/out-of-plane motion.", "%.9g");
+                    changed|=inputDoubleField("Velocity VX", p.vxMetersPerSecond, "m/s", "Velocity VX [m/s]: X component of inertial velocity. LEO speed is ~7.7 km/s (7700 m/s). Small changes strongly affect orbit shape.", "%.9g");
+                    changed|=inputDoubleField("Velocity VY", p.vyMetersPerSecond, "m/s", "Velocity VY [m/s]: Y component of velocity. Combined magnitude and direction determine energy and orbit orientation.", "%.9g");
+                    changed|=inputDoubleField("Velocity VZ", p.vzMetersPerSecond, "m/s", "Velocity VZ [m/s]: Z component of velocity. Controls out-of-plane motion/inclination effects.", "%.9g");
+                    changed|=inputDoubleField("Spacecraft Mass", p.massKilograms, "kg", "Spacecraft Mass [kg]: Total vehicle mass. Must be > 0. Mass affects finite burns and propellant depletion; impulsive burns use Isp and rocket equation.", "%.6g");
+                    fieldNote("State sanity: LEO ~ x=6.778e6 m, vy=7.67e3 m/s. Keep mass > 0 and position non-zero.");
+                } else if constexpr(std::is_same_v<T,Propagate>){
+                    changed|=inputDoubleField("Duration", p.durationSeconds, "s", "Duration [s]: How long to propagate. 3600 s = 1 hour, 5400 s ~ one LEO orbit. Positive propagates forward. Too large with tight tolerances can be slow.", "%.9g");
+                    changed|=inputTextField("Dynamics Model", p.dynamicsId, "Dynamics Model: Force model ID (e.g., point_mass/Earth, j2_j4/Earth, earth_moon_cr3bp). Controls which physics are applied. CR3BP uses synodic multi-body dynamics.");
+                    changed|=inputTextField("Integrator", p.integrator, "Integrator: Numerical method. dopri54 (Dormand-Prince 5(4)) is fast/general; pd78 (Prince-Dormand 7(8)) is higher-order, often better for high accuracy/long arcs.");
+                    changed|=inputDoubleField("Relative Tolerance", p.relativeTolerance, "", "Relative Tolerance [-]: Adaptive error control relative to state magnitude. Typical 1e-9 to 1e-12. Smaller = more accurate but slower.", "%.3e");
+                    changed|=inputDoubleField("Absolute Pos Tol", p.absolutePositionToleranceMeters, "m", "Absolute Position Tolerance [m]: Floor for position error control. Typical 1e-3 to 1e-6 m depending on precision needs.", "%.3e");
+                    changed|=inputDoubleField("Absolute Vel Tol", p.absoluteVelocityToleranceMetersPerSecond, "m/s", "Absolute Velocity Tolerance [m/s]: Floor for velocity error control. Typical 1e-6 to 1e-9 m/s.", "%.3e");
+                    changed|=inputDoubleField("Absolute Mass Tol", p.absoluteMassToleranceKilograms, "kg", "Absolute Mass Tolerance [kg]: Floor for mass state error during burns/mass flow. Typical 1e-6 to 1e-9 kg.", "%.3e");
+                    changed|=inputDoubleField("Initial Step", p.initialStepSeconds, "s", "Initial Step [s]: First adaptive step guess. Typical 1-60 s. Integrator will adjust automatically.", "%.6g");
+                    changed|=inputDoubleField("Minimum Step", p.minimumStepSeconds, "s", "Minimum Step [s]: Smallest allowed adaptive step. Too small can cause slow/stuck runs; too large can miss dynamics. Typical 1e-6 to 1e-3 s.", "%.3e");
+                    changed|=inputDoubleField("Maximum Step", p.maximumStepSeconds, "s", "Maximum Step [s]: Largest allowed step. Limits how far integrator can jump. Typical 10-900 s for LEO.", "%.6g");
+                    changed|=inputIntField("Maximum Steps", p.maximumSteps, "count", "Maximum Steps [count]: Safety cap on accepted+rejected integration steps. Typical 10,000-200,000. Increase for long/high-accuracy runs.");
+                    changed|=checkboxField("Enable Atmospheric Drag", p.dragEnabled, "Enable Atmospheric Drag: Applies drag force model when atmosphere is available. Important in low LEO (<~600 km); usually negligible in GEO/deep space.");
+                    changed|=checkboxField("Enable Solar Radiation Pressure", p.srpEnabled, "Enable Solar Radiation Pressure (SRP): Applies cannonball SRP with eclipse/shadow model. Matters for high area-to-mass, GEO, or sensitive trajectories.");
+                    changed|=inputDoubleField("Drag Cd", p.spacecraftCd, "", "Drag Coefficient Cd [-]: Aerodynamic drag coefficient. Typical spacecraft 2.0-2.2. Higher Cd increases drag deceleration and orbit decay.", "%.6g");
+                    changed|=inputDoubleField("Drag Area", p.dragAreaM2, "m^2", "Drag Area [m^2]: Cross-sectional area exposed to atmosphere. Larger area increases drag. Typical smallsat 0.1-10 m^2 depending on configuration.", "%.6g");
+                    changed|=inputDoubleField("SRP Cr", p.spacecraftCr, "", "Reflectivity Coefficient Cr [-]: 1.0 absorbing, ~1.3-1.8 typical mixed/reflective. Higher Cr increases SRP acceleration.", "%.6g");
+                    changed|=inputDoubleField("SRP Area", p.srpAreaM2, "m^2", "SRP Area [m^2]: Sun-facing area for solar pressure. Larger area increases SRP effect, especially with low mass.", "%.6g");
+                    changed|=inputTextField("Atmosphere Model", p.atmosphereModel, "Atmosphere Model: us76 (U.S. Standard Atmosphere 1976) or exp (exponential reference). us76 is more realistic; exp is simple/fast.");
+                    fieldNote("Propagation tip: start with dopri54, rtol 1e-10, max step 60-300 s for LEO; tighten only if needed.");
+                } else if constexpr(std::is_same_v<T,Impulse>){
+                    changed|=inputTextField("Delta-V Frame", p.frame, "Delta-V Frame: Frame for DV components (usually J2000/inertial). DV is applied as a vector in this frame at maneuver time.");
+                    changed|=inputDoubleField("Delta-V X", p.dvxMetersPerSecond, "m/s", "Delta-V X [m/s]: X component of impulsive velocity change. Typical LEO maneuvers 1-100 m/s; Hohmann transfers can be km/s scale.", "%.9g");
+                    changed|=inputDoubleField("Delta-V Y", p.dvyMetersPerSecond, "m/s", "Delta-V Y [m/s]: Y component of impulsive Δv. Direction matters: along-track changes energy/period strongly.", "%.9g");
+                    changed|=inputDoubleField("Delta-V Z", p.dvzMetersPerSecond, "m/s", "Delta-V Z [m/s]: Z component of impulsive Δv. Often used for plane changes; plane changes are expensive at high speed.", "%.9g");
+                    changed|=inputDoubleField("Specific Impulse Isp", p.specificImpulseSeconds, "s", "Specific Impulse Isp [s]: Engine efficiency. Chemical ~280-320 s, storable ~220-300 s, electric 1500-3000+ s. Higher Isp uses less propellant for same Δv.", "%.6g");
+                    const double dv = std::sqrt(p.dvxMetersPerSecond*p.dvxMetersPerSecond + p.dvyMetersPerSecond*p.dvyMetersPerSecond + p.dvzMetersPerSecond*p.dvzMetersPerSecond);
+                    ImGui::TableNextRow(); ImGui::TableSetColumnIndex(0); ImGui::TextWrapped("Delta-V Magnitude"); tip("Delta-V Magnitude [m/s]: sqrt(dvx^2+dvy^2+dvz^2). Useful for quick maneuver sizing.");
+                    ImGui::TableSetColumnIndex(1); ImGui::Text("%.6g [m/s]", dv);
+                } else if constexpr(std::is_same_v<T,FiniteBurn>){
+                    changed|=inputDoubleField("Thrust", p.thrustNewtons, "N", "Thrust [N]: Engine force magnitude. Small electric thrusters may be 0.01-1 N; chemical engines much larger. Higher thrust changes velocity faster.", "%.9g");
+                    changed|=inputDoubleField("Specific Impulse Isp", p.specificImpulseSeconds, "s", "Specific Impulse Isp [s]: Efficiency of thrust. Higher Isp means lower mass flow for same thrust, but often lower thrust in electric systems.", "%.6g");
+                    changed|=inputDoubleField("Burn Duration", p.durationSeconds, "s", "Burn Duration [s]: How long thrust is applied. Longer burns produce more Δv but consume more propellant and require integration through burn arc.", "%.9g");
+                    changed|=inputTextField("Thrust Frame", p.frame, "Thrust Frame: Frame used for thrust direction vector. J2000 is common; ensure direction is meaningful in that frame.");
+                    changed|=inputDoubleField("Direction X", p.directionX, "", "Direction X [-]: X component of thrust direction vector. Vector is normalized internally. Example along +X: (1,0,0).", "%.9g");
+                    changed|=inputDoubleField("Direction Y", p.directionY, "", "Direction Y [-]: Y component of thrust direction vector. Use with X,Z to set steering.", "%.9g");
+                    changed|=inputDoubleField("Direction Z", p.directionZ, "", "Direction Z [-]: Z component of thrust direction vector. Nonzero Z gives out-of-plane thrust component.", "%.9g");
+                    fieldNote("Finite burn tip: verify mass decreases and trajectory curves smoothly. For long burns, reduce max step if needed.");
+                } else if constexpr(std::is_same_v<T,Targeter>){
+                    changed|=inputTextField("Objective", p.objective, "Objective: Quantity to drive to target (e.g., radius_m, vx_mps, etc. as supported by core objective evaluator). Residual = achieved - target.");
+                    changed|=inputTextField("Variable", p.variable, "Variable: Parameter the targeter adjusts (e.g., dvx_mps, dvy_mps, duration_s depending on preceding segment/support). Choose one variable per targeter.");
+                    changed|=inputDoubleField("Target Value", p.targetValue, "objective units", "Target Value [objective units]: Desired objective value. Example radius_m target 6,778,000 m for ~400 km LEO radius.", "%.9g");
+                    changed|=inputDoubleField("Tolerance", p.tolerance, "objective units", "Tolerance [objective units]: Convergence threshold on |residual|. Smaller is stricter; too small may not converge. Typical 1e-3 to 1e2 depending on objective.", "%.3e");
+                    changed|=inputIntField("Max Iterations", p.maximumIterations, "count", "Max Iterations [count]: Maximum correction attempts. Typical 10-50. More iterations can help, but bad setup may still diverge.");
+                    changed|=inputDoubleField("Perturbation", p.perturbation, "variable units", "Perturbation [variable units]: Initial finite difference/seed step for secant method. Too small causes numerical noise; too large can overshoot. Typical 1e-4 to 1.0 depending on variable scale.", "%.3e");
+                    fieldNote("Targeter tip: set a good initial guess in the preceding adjustable segment. Inspect Convergence tab after run.");
+                }
+            }, seg.payload);
+            ImGui::EndTable();
+        }
+        if(ImGui::Button("Delete Segment", ImVec2(-FLT_MIN,0))){
+            app.mission.segments.erase(app.mission.segments.begin()+app.selectedSegment);
+            app.selectedSegment=-1; app.dirty=true;
+            ImGui::EndChild();
+            ImGui::PopStyleVar();
+            ImGui::EndChild();
+            ImGui::End();
+            return;
+        }
+        tip("Delete Segment: Removes selected segment from mission. This cannot be undone except by reloading a saved file.");
         ImGui::EndChild();
     }
-    if(changed) app.dirty=true;
+
+    ImGui::PopStyleVar();
+    ImGui::EndChild();
     ImGui::End();
 }
 
@@ -463,11 +736,12 @@ void buildDockLayout(ImGuiID dockspace_id, const ImGuiViewport* viewport){
     ImGui::DockBuilderRemoveNode(dockspace_id);
     ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
     ImGui::DockBuilderSetNodeSize(dockspace_id, viewport->WorkSize);
+    // Target horizontal split: 22% leftFar, 18% leftInner, 34% center, 26% right.
     ImGuiID main = dockspace_id;
-    ImGuiID leftFar = ImGui::DockBuilderSplitNode(main, ImGuiDir_Left, 0.18f, nullptr, &main);
-    ImGuiID leftInner = ImGui::DockBuilderSplitNode(main, ImGuiDir_Left, 0.22f, nullptr, &main);
-    ImGuiID right = ImGui::DockBuilderSplitNode(main, ImGuiDir_Right, 0.26f, nullptr, &main);
-    ImGuiID bottom = ImGui::DockBuilderSplitNode(main, ImGuiDir_Down, 0.30f, nullptr, &main);
+    ImGuiID leftFar = ImGui::DockBuilderSplitNode(main, ImGuiDir_Left, 0.22f, nullptr, &main);           // 22%
+    ImGuiID right = ImGui::DockBuilderSplitNode(main, ImGuiDir_Right, 0.333333f, nullptr, &main);         // 26/78 ~= 33.33%
+    ImGuiID leftInner = ImGui::DockBuilderSplitNode(main, ImGuiDir_Left, 0.346154f, nullptr, &main);      // 18/52 ~= 34.615%
+    ImGuiID bottom = ImGui::DockBuilderSplitNode(main, ImGuiDir_Down, 0.30f, nullptr, &main);            // bottom of 34% center
     ImGui::DockBuilderDockWindow("Iterations Control / Function Values", leftFar);
     ImGui::DockBuilderDockWindow("Segments / Plots", leftInner);
     ImGui::DockBuilderDockWindow("3D Graphics", main);
@@ -482,9 +756,23 @@ int main(int,char**){
     if(!glfwInit()) return 1;
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,4); glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,5);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    GLFWwindow* window = glfwCreateWindow(1700, 980, "Apogee Workbench Workbench", nullptr, nullptr);
+    glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);
+    glfwWindowHint(GLFW_FOCUSED, GLFW_TRUE);
+    GLFWwindow* window = glfwCreateWindow(1700, 980, "Apogee Workbench", nullptr, nullptr);
     if(!window){ glfwTerminate(); return 1; }
+    glfwSetWindowPos(window, 100, 100);
+    glfwShowWindow(window);
+    glfwFocusWindow(window);
     glfwMakeContextCurrent(window); glfwSwapInterval(1);
+    glfwSetWindowPos(window, 100, 100);
+    // WSLg can initially map windows at extreme negative coordinates; clamp to a visible position.
+    for (int i = 0; i < 20; ++i) {
+        int wx = 0, wy = 0;
+        glfwGetWindowPos(window, &wx, &wy);
+        if (wx < -1000 || wy < -1000) glfwSetWindowPos(window, 100, 100);
+        glfwPollEvents();
+        glfwSwapBuffers(window);
+    }
     if(!gladLoadGL((GLADloadfunc)glfwGetProcAddress)){ std::fprintf(stderr,"GLAD init failed\n"); return 1; }
     IMGUI_CHECKVERSION(); ImGui::CreateContext(); ImPlot::CreateContext();
     ImGuiIO& io = ImGui::GetIO(); io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_DockingEnable;

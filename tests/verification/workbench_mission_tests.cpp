@@ -70,3 +70,28 @@ TEST_CASE("workbench JSON round-trip preserves integrator controls and extension
     CHECK(std::get<Targeter>(loaded.segments[3].payload).variable == "dvx_mps");
     CHECK(std::get<Targeter>(loaded.segments[3].payload).maximumIterations == 16);
 }
+
+TEST_CASE("repository sample missions load, validate, and execute cleanly", "[workbench][samples]") {
+    namespace fs = std::filesystem;
+    fs::path samplesDir = fs::path(__FILE__).parent_path().parent_path().parent_path() / "samples";
+    REQUIRE(fs::exists(samplesDir));
+    std::vector<fs::path> files;
+    for (const auto& e : fs::directory_iterator(samplesDir)) {
+        if (e.is_regular_file() && e.path().extension() == ".json") files.push_back(e.path());
+    }
+    std::sort(files.begin(), files.end());
+    REQUIRE(files.size() >= 4);
+
+    for (const auto& file : files) {
+        INFO("Sample: " << file.string());
+        Mission mission = loadMissionJson(file);
+        const auto issues = validateMission(mission);
+        CHECK(issues.empty());
+        CHECK(missionHasRunnablePropagation(mission));
+        auto result = executeMission(mission);
+        CHECK(!result.samples.empty());
+        CHECK(std::isfinite(result.samples.back().position_m.norm()));
+        CHECK(std::isfinite(result.samples.back().velocity_mps.norm()));
+        CHECK(result.samples.back().mass_kg > 0.0);
+    }
+}

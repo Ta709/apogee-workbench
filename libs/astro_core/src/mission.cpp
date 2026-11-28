@@ -364,11 +364,31 @@ MissionExecutionResult Mission::execute(const MissionRunOptions& options) const 
     for (const auto& segment : segments) by_id.emplace(segment.id, &segment);
 
     LowPrecisionAnalyticEphemeris ephem;
+    class BodyFixedGravityAdapter final : public ForceModel {
+    public:
+        explicit BodyFixedGravityAdapter(std::shared_ptr<const ForceModel> inner) : inner_(std::move(inner)) {}
+        [[nodiscard]] Eigen::Vector3d acceleration_mps2(const CartesianState& state, const ForceContext& context) const override {
+            if (context.frame == ReferenceFrame::EarthFixed) return inner_->acceleration_mps2(state, context);
+            // Body-fixed gravity: transform position into EarthFixed, evaluate, rotate acceleration back to inertial.
+            const auto tf = inertial_transform(context.frame, ReferenceFrame::EarthFixed, context.epoch, context.center);
+            CartesianState bf = state;
+            bf.frame = ReferenceFrame::EarthFixed;
+            bf.position_m = tf.rotation * state.position_m;
+            bf.velocity_mps = tf.rotation * state.velocity_mps; // velocity not used by zonal gravity, but keep consistent
+            ForceContext bfCtx = context; bfCtx.frame = ReferenceFrame::EarthFixed;
+            const Eigen::Vector3d a_bf = inner_->acceleration_mps2(bf, bfCtx);
+            return tf.rotation.transpose() * a_bf;
+        }
+        [[nodiscard]] std::string id() const override { return inner_->id() + "+bf-adapter"; }
+    private:
+        std::shared_ptr<const ForceModel> inner_;
+    };
+
     auto default_factory = [&](const std::string& dynamics_id, const CartesianState& state) -> DynamicsModel {
         const auto slash = dynamics_id.find('/');
         const std::string model = slash == std::string::npos ? dynamics_id : dynamics_id.substr(0, slash);
         const std::string body_name = slash == std::string::npos ? state.center : dynamics_id.substr(slash + 1);
-        if (model == "cr3bp_earth_moon" || dynamics_id == "cr3bp_earth_moon") {
+        if (model == "cr3bp_earth_moon" || model == "earth_moon_cr3bp" || dynamics_id == "cr3bp_earth_moon" || dynamics_id == "earth_moon_cr3bp") {
             return DynamicsModel({std::make_shared<EarthMoonCR3BP>(BodyCatalog::get("Earth").gm_m3ps2, BodyCatalog::get("Moon").gm_m3ps2, Meters(384400000.0))});
         }
         const auto body = BodyCatalog::get(body_name);
@@ -376,10 +396,10 @@ MissionExecutionResult Mission::execute(const MissionRunOptions& options) const 
         if (model == "point_mass") {
             forces.push_back(std::make_shared<PointMassGravity>(body.gm_m3ps2));
         } else if (model == "j2") {
-            forces.push_back(std::make_shared<J2Gravity>(body));
-        } else if (model == "zonal_j4" || model == "full") {
+            forces.push_back(std::make_shared<BodyFixedGravityAdapter>(std::make_shared<J2Gravity>(body)));
+        } else if (model == "j2_j4" || model == "zonal_j4" || model == "full") {
             forces.push_back(std::make_shared<PointMassGravity>(body.gm_m3ps2));
-            if (body_name == "Earth" || body.j2 != 0.0) forces.push_back(std::make_shared<ZonalGravity>(body));
+            if (body_name == "Earth" || body.j2 != 0.0) forces.push_back(std::make_shared<BodyFixedGravityAdapter>(std::make_shared<ZonalGravity>(body)));
         } else {
             throw std::invalid_argument("unsupported dynamics model: " + dynamics_id);
         }
@@ -413,13 +433,29 @@ MissionExecutionResult Mission::execute(const MissionRunOptions& options) const 
             const auto slash = dynamics_id.find('/');
             const std::string model = slash == std::string::npos ? dynamics_id : dynamics_id.substr(0, slash);
             const std::string body_name = slash == std::string::npos ? st.center : dynamics_id.substr(slash + 1);
-            if (model == "cr3bp_earth_moon" || dynamics_id == "cr3bp_earth_moon")
+            if (model == "cr3bp_earth_moon" || model == "earth_moon_cr3bp" || dynamics_id == "cr3bp_earth_moon" || dynamics_id == "earth_moon_cr3bp")
                 return DynamicsModel({std::make_shared<EarthMoonCR3BP>(BodyCatalog::get("Earth").gm_m3ps2, BodyCatalog::get("Moon").gm_m3ps2, Meters(384400000.0))});
             const auto body = BodyCatalog::get(body_name);
             std::vector<std::shared_ptr<const ForceModel>> forces;
+            auto wrapBf = [](std::shared_ptr<const ForceModel> inner)->std::shared_ptr<const ForceModel>{
+                class Bf final : public ForceModel {
+                public: explicit Bf(std::shared_ptr<const ForceModel> i):i_(std::move(i)){}
+                    Eigen::Vector3d acceleration_mps2(const CartesianState& state, const ForceContext& ctx) const override {
+                        if (ctx.frame==ReferenceFrame::EarthFixed) return i_->acceleration_mps2(state,ctx);
+                        const auto tf=inertial_transform(ctx.frame,ReferenceFrame::EarthFixed,ctx.epoch,ctx.center);
+                        CartesianState bf=state; bf.frame=ReferenceFrame::EarthFixed; bf.position_m=tf.rotation*state.position_m; bf.velocity_mps=tf.rotation*state.velocity_mps;
+                        ForceContext bc=ctx; bc.frame=ReferenceFrame::EarthFixed;
+                        return tf.rotation.transpose()*i_->acceleration_mps2(bf,bc);
+                    }
+                    std::string id() const override { return i_->id()+"+bf"; }
+                private: std::shared_ptr<const ForceModel> i_;
+                };
+                return std::make_shared<Bf>(std::move(inner));
+            };
             if (model == "point_mass") forces.push_back(std::make_shared<PointMassGravity>(body.gm_m3ps2));
-            else if (model == "j2") forces.push_back(std::make_shared<J2Gravity>(body));
-            else { forces.push_back(std::make_shared<PointMassGravity>(body.gm_m3ps2)); if (body_name=="Earth" || body.j2!=0.0) forces.push_back(std::make_shared<ZonalGravity>(body)); }
+            else if (model == "j2") forces.push_back(wrapBf(std::make_shared<J2Gravity>(body)));
+            else if (model == "j2_j4" || model == "zonal_j4" || model == "full") { forces.push_back(std::make_shared<PointMassGravity>(body.gm_m3ps2)); if (body_name=="Earth" || body.j2!=0.0) forces.push_back(wrapBf(std::make_shared<ZonalGravity>(body))); }
+            else throw std::invalid_argument("unsupported dynamics model: " + dynamics_id);
             if (local.enable_drag) forces.push_back(std::make_shared<AtmosphericDrag>(body, local.spacecraft_cd, local.drag_area_m2, local.atmosphere_model));
             if (local.enable_srp) {
                 auto sun_provider = [&, body_name](Epoch e) { return ephem.state("Sun", body_name, e).state.position_m; };
