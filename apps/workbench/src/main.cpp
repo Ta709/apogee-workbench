@@ -260,69 +260,74 @@ void handleDialogs(AppState& app){
     if(ImGui::BeginPopupModal("About",&app.showAbout,ImGuiWindowFlags_AlwaysAutoResize)){ ImGui::Text("Apogee Workbench"); ImGui::Separator(); ImGui::TextWrapped("An independent open-source C++20 trajectory design and 3D orbital mechanics workbench inspired by NASA's Copernicus architecture. Not affiliated with or endorsed by NASA."); ImGui::Spacing(); ImGui::TextDisabled("Strict SI internal units, JSON mission persistence, async execution."); if(ImGui::Button("Close")) ImGui::CloseCurrentPopup(); ImGui::EndPopup(); }
 }
 
-float drawTopBar(AppState& app, GLFWwindow* window){
-    ImGuiViewport* vp = ImGui::GetMainViewport();
-    const float toolbarHeight = ImGui::GetFrameHeight() + ImGui::GetFrameHeightWithSpacing() + 10.0f;
-    ImGuiWindowFlags f = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_MenuBar;
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 4));
-    if (!ImGui::BeginViewportSideBar("##TopToolbar", vp, ImGuiDir_Up, toolbarHeight, f)) {
-        ImGui::PopStyleVar();
-        ImGui::End();
-        return toolbarHeight;
-    }
-    if(ImGui::BeginMenuBar()){
-        if(ImGui::BeginMenu("File")){
-            if(ImGui::MenuItem("New","Ctrl+N")) app.requestNew=true;
-            if(ImGui::MenuItem("Open...","Ctrl+O")) app.requestOpen=true;
-            if(ImGui::BeginMenu("Open Sample...")){
+float drawMainMenuBar(AppState& app, GLFWwindow* window){
+    float menuH = 0.0f;
+    if (ImGui::BeginMainMenuBar()) {
+        menuH = ImGui::GetFrameHeight();
+        if (ImGui::BeginMenu("File")) {
+            if (ImGui::MenuItem("New","Ctrl+N")) app.requestNew=true;
+            if (ImGui::MenuItem("Open...","Ctrl+O")) app.requestOpen=true;
+            if (ImGui::BeginMenu("Open Sample...")) {
                 auto samples = discoverSampleMissions();
-                if(samples.empty()) { ImGui::TextDisabled("No samples found in ./samples"); }
-                for(const auto& sp : samples){
+                if (samples.empty()) { ImGui::TextDisabled("No samples found in ./samples"); }
+                for (const auto& sp : samples) {
                     std::string label = sp.filename().string();
-                    if(ImGui::MenuItem(label.c_str())){
+                    if (ImGui::MenuItem(label.c_str())) {
                         try {
                             app.mission = loadMissionJson(sp);
                             app.filePath.reset();
                             app.dirty=false; app.run.result.reset(); app.selectedSegment=-1; app.run.error.clear();
                             app.plotT.clear(); app.plotR.clear(); app.plotV.clear(); app.plotMass.clear(); app.scene.clear();
                             app.status = "Loaded sample: " + label; app.statusError=false; app.console.push_back(app.status);
-                        } catch(const std::exception& e){ app.status = std::string("Sample load failed: ") + e.what(); app.statusError=true; app.console.push_back(app.status); }
+                        } catch (const std::exception& e) { app.status = std::string("Sample load failed: ") + e.what(); app.statusError=true; app.console.push_back(app.status); }
                     }
-                    if(ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Load sample mission: %s\nStartup remains blank by default; samples are loaded only on user action.", sp.filename().string().c_str());
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Load sample mission: %s\nStartup remains blank by default; samples are loaded only on user action.", sp.filename().string().c_str());
                 }
                 ImGui::EndMenu();
             }
-            if(ImGui::MenuItem("Save","Ctrl+S")){ if(app.filePath){ try{ saveMissionJson(app.mission,*app.filePath); app.dirty=false; app.status="Saved."; }catch(const std::exception& e){ app.status=e.what(); app.statusError=true;} } else app.requestSaveAs=true; }
-            if(ImGui::MenuItem("Save As...")) app.requestSaveAs=true;
+            if (ImGui::MenuItem("Save","Ctrl+S")) { if (app.filePath) { try { saveMissionJson(app.mission,*app.filePath); app.dirty=false; app.status="Saved."; } catch (const std::exception& e) { app.status=e.what(); app.statusError=true; } } else app.requestSaveAs=true; }
+            if (ImGui::MenuItem("Save As...")) app.requestSaveAs=true;
             ImGui::Separator();
-            if(ImGui::MenuItem("Exit","Ctrl+Q")) glfwSetWindowShouldClose(window,GLFW_TRUE);
+            if (ImGui::MenuItem("Exit","Ctrl+Q")) glfwSetWindowShouldClose(window,GLFW_TRUE);
             ImGui::EndMenu();
         }
-        if(ImGui::BeginMenu("Run")){ if(ImGui::MenuItem("Execute","F5")) startRun(app); if(ImGui::MenuItem("Porkchop")) startPorkchop(app); ImGui::EndMenu(); }
-        if(ImGui::BeginMenu("View")){ ImGui::MenuItem("Rotating frame",nullptr,&app.camera.rotatingFrame); ImGui::EndMenu(); }
-        if(ImGui::BeginMenu("Help")){ if(ImGui::MenuItem("About")) app.showAbout=true; ImGui::EndMenu(); }
-        ImGui::EndMenuBar();
+        if (ImGui::BeginMenu("Run")) { if (ImGui::MenuItem("Execute","F5")) startRun(app); if (ImGui::MenuItem("Porkchop")) startPorkchop(app); ImGui::EndMenu(); }
+        if (ImGui::BeginMenu("View")) { ImGui::MenuItem("Rotating frame",nullptr,&app.camera.rotatingFrame); ImGui::EndMenu(); }
+        if (ImGui::BeginMenu("Help")) { if (ImGui::MenuItem("About")) app.showAbout=true; ImGui::EndMenu(); }
+        ImGui::EndMainMenuBar();
     }
-    ImGui::SetCursorPosY(8);
-    if(ImGui::Button("Execute (F5)")) startRun(app);
-    tip("Execute (F5): Runs the full mission asynchronously. The UI stays responsive while propagation, solvers, and targeters execute.");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(240);
-    ImGui::InputTextWithHint("##cmd","Command search (future use)...", app.commandBuf, sizeof(app.commandBuf));
-    tip("Command Search: Reserved command palette field. Currently stores text only; use File/Run menus for actions.");
-    ImGui::SameLine();
-    ImGui::TextDisabled("Time Zoom [x]");
-    tip("Time Zoom [x]: Visual timeline scaling for plot/time inspection. Does not change physics; 1.00x is normal.");
-    ImGui::SameLine();
-    static float timeZoom=1.0f; ImGui::SetNextItemWidth(150); ImGui::SliderFloat("##tz",&timeZoom,0.1f,10.0f,"%.2fx");
-    tip("Time Zoom [x]: 0.1x compresses time, 10x expands. Typical use 0.5x-2x for inspection.");
-    ImGui::SameLine();
-    ImGui::TextDisabled("| Frame: %s", app.camera.rotatingFrame?"CR3BP rotating":"Inertial/J2000");
-    tip("Display Frame: Inertial/J2000 shows non-rotating inertial view. CR3BP rotating locks display to synodic rotating frame for Earth-Moon CR3BP visualization.");
-    const float actualHeight = ImGui::GetWindowSize().y;
+    if (menuH <= 0.0f) menuH = ImGui::GetFrameHeight();
+    return menuH;
+}
+
+void drawTopToolbar(AppState& app, float menuH, float toolbarH){
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->Pos.x, vp->Pos.y + menuH));
+    ImGui::SetNextWindowSize(ImVec2(vp->Size.x, toolbarH));
+    ImGuiWindowFlags f = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 6));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    if (ImGui::Begin("##TopToolbar", nullptr, f)) {
+        if (ImGui::Button("Execute (F5)")) startRun(app);
+        tip("Execute (F5): Runs the full mission asynchronously. The UI stays responsive while propagation, solvers, and targeters execute.");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(240);
+        ImGui::InputTextWithHint("##cmd","Command search (future use)...", app.commandBuf, sizeof(app.commandBuf));
+        tip("Command Search: Reserved command palette field. Currently stores text only; use File/Run menus for actions.");
+        ImGui::SameLine();
+        ImGui::TextDisabled("Time Zoom [x]");
+        tip("Time Zoom [x]: Visual timeline scaling for plot/time inspection. Does not change physics; 1.00x is normal.");
+        ImGui::SameLine();
+        static float timeZoom=1.0f; ImGui::SetNextItemWidth(150); ImGui::SliderFloat("##tz",&timeZoom,0.1f,10.0f,"%.2fx");
+        tip("Time Zoom [x]: 0.1x compresses time, 10x expands. Typical use 0.5x-2x for inspection.");
+        ImGui::SameLine();
+        ImGui::TextDisabled("| Frame: %s", app.camera.rotatingFrame?"CR3BP rotating":"Inertial/J2000");
+        tip("Display Frame: Inertial/J2000 shows non-rotating inertial view. CR3BP rotating locks display to synodic rotating frame for Earth-Moon CR3BP visualization.");
+    }
     ImGui::End();
-    ImGui::PopStyleVar();
-    return actualHeight;
+    ImGui::PopStyleVar(3);
 }
 
 void drawIterations(AppState& app){
@@ -802,16 +807,40 @@ int main(int,char**){
     while(!glfwWindowShouldClose(window)){
         glfwPollEvents();
         ImGui_ImplOpenGL3_NewFrame(); ImGui_ImplGlfw_NewFrame(); ImGui::NewFrame();
-        drawTopBar(app, window);
-        ImGuiViewport* viewport = ImGui::GetMainViewport();
-        ImVec2 hostPos = viewport->WorkPos;
-        ImVec2 hostSize = viewport->WorkSize;
-        ImGui::SetNextWindowPos(hostPos); ImGui::SetNextWindowSize(hostSize); ImGui::SetNextWindowViewport(viewport->ID);
-        ImGuiWindowFlags host_flags = ImGuiWindowFlags_NoDocking|ImGuiWindowFlags_NoTitleBar|ImGuiWindowFlags_NoCollapse|ImGuiWindowFlags_NoResize|ImGuiWindowFlags_NoMove|ImGuiWindowFlags_NoBringToFrontOnFocus|ImGuiWindowFlags_NoNavFocus;
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding,0.0f); ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize,0.0f); ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,ImVec2(0,0));
-        ImGui::Begin("DockHost",nullptr,host_flags); ImGui::PopStyleVar(3);
+        ImGuiViewport* vp = ImGui::GetMainViewport();
+        const float menuH = drawMainMenuBar(app, window);
+        const float toolbarH = 38.0f;
+        drawTopToolbar(app, menuH, toolbarH);
+
+        // DockSpace host is explicitly below menu bar + toolbar to guarantee no overlap.
+        ImVec2 hostPos = ImVec2(vp->Pos.x, vp->Pos.y + menuH + toolbarH);
+        ImVec2 hostSize = ImVec2(vp->Size.x, std::max(1.0f, vp->Size.y - menuH - toolbarH));
+        ImGui::SetNextWindowPos(hostPos); ImGui::SetNextWindowSize(hostSize); ImGui::SetNextWindowViewport(vp->ID);
+        ImGuiWindowFlags host_flags = ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
+                                      ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBringToFrontOnFocus |
+                                      ImGuiWindowFlags_NoNavFocus;
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        ImGui::Begin("DockHost", nullptr, host_flags); ImGui::PopStyleVar(3);
         ImGuiID dockspace_id = ImGui::GetID("MyDockspace");
-        if(firstFrame){ buildDockLayout(dockspace_id, viewport); firstFrame=false; }
+        if (firstFrame) {
+            ImGui::DockBuilderRemoveNode(dockspace_id);
+            ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
+            ImGui::DockBuilderSetNodeSize(dockspace_id, hostSize);
+            ImGuiID mainId = dockspace_id;
+            ImGuiID leftFar = ImGui::DockBuilderSplitNode(mainId, ImGuiDir_Left, 0.22f, nullptr, &mainId);
+            ImGuiID right = ImGui::DockBuilderSplitNode(mainId, ImGuiDir_Right, 0.333333f, nullptr, &mainId);
+            ImGuiID leftInner = ImGui::DockBuilderSplitNode(mainId, ImGuiDir_Left, 0.346154f, nullptr, &mainId);
+            ImGuiID bottom = ImGui::DockBuilderSplitNode(mainId, ImGuiDir_Down, 0.30f, nullptr, &mainId);
+            ImGui::DockBuilderDockWindow("Iterations Control / Function Values", leftFar);
+            ImGui::DockBuilderDockWindow("Segments / Plots", leftInner);
+            ImGui::DockBuilderDockWindow("3D Graphics", mainId);
+            ImGui::DockBuilderDockWindow("Console / Porkchop / Convergence", bottom);
+            ImGui::DockBuilderDockWindow("Mission Config / Inspector", right);
+            ImGui::DockBuilderFinish(dockspace_id);
+            firstFrame = false;
+        }
         ImGui::DockSpace(dockspace_id, ImVec2(0,0), ImGuiDockNodeFlags_PassthruCentralNode);
         ImGui::End();
 
