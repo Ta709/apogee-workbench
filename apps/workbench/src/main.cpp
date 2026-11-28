@@ -1,5 +1,7 @@
 #include "apogee/ui/mission.hpp"
 #include "apogee/astro/astro.hpp"
+#include "apogee/astro/constants.hpp"
+#include "apogee/astro/ephemeris.hpp"
 #include "apogee/solvers/lambert.hpp"
 #include "apogee/solvers/porkchop.hpp"
 
@@ -23,6 +25,8 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <array>
+#include <random>
 
 namespace {
 using namespace apogee::ui;
@@ -30,8 +34,17 @@ namespace astro = apogee::astro;
 namespace sol = apogee::solvers;
 
 struct ViewCamera { float yaw=0.8f,pitch=0.42f,distance=3.4f; Eigen::Vector3f target=Eigen::Vector3f::Zero(); bool rotatingFrame=false; };
-struct RenderState { GLuint vao=0,vbo=0,program=0; GLint uMvp=-1,uColor=-1; bool ok=false; };
+struct RenderState {
+    GLuint vao=0,vbo=0,program=0; GLint uMvp=-1,uColor=-1;
+    GLuint meshVao=0,meshVbo=0,meshIbo=0,meshProgram=0; GLint uMeshMvp=-1,uMeshModel=-1,uMeshColor=-1,uMeshLight=-1,uMeshCam=-1,uMeshKind=-1,uMeshTime=-1;
+    GLsizei meshIndexCount=0;
+    GLuint ringVao=0,ringVbo=0,ringIbo=0,ringProgram=0; GLint uRingMvp=-1,uRingModel=-1,uRingInner=-1,uRingOuter=-1,uRingAlpha=-1;
+    GLsizei ringIndexCount=0;
+    bool ok=false;
+};
 struct GpuLine { std::vector<float> v; ImVec4 c; float w=1.0f; GLenum mode=GL_LINES; };
+struct GpuMesh { Eigen::Matrix4f model=Eigen::Matrix4f::Identity(); ImVec4 color=ImVec4(1,1,1,1); int kind=0; float radius=1.0f; };
+struct GpuRing { Eigen::Matrix4f model=Eigen::Matrix4f::Identity(); float inner=1.2f, outer=2.0f, alpha=0.7f; };
 struct AsyncMission { std::atomic<bool> running{false}; std::future<MissionRunResult> future; std::string error; std::optional<MissionRunResult> result; };
 struct PorkchopState {
     std::atomic<bool> running{false};
@@ -52,7 +65,19 @@ struct AppState {
     std::vector<double> plotT, plotR, plotV, plotMass;
     ViewCamera camera; RenderState render;
     std::vector<GpuLine> scene;
+    std::vector<GpuMesh> meshes;
+    std::vector<GpuRing> rings;
     std::vector<std::string> console;
+    float timelineT = 0.0f; // seconds since t0
+    bool timelinePlaying = false;
+    float timelineSpeed = 60.0f;
+    int viewFrame = 0; // 0 J2000 ECI,1 Heliocentric Ecliptic,2 Earth-Moon Rotating,3 ECEF
+    int focusTarget = 0; // 0 Auto/SC,1 Earth,2 Moon,3 Sun,4 Mars,5 Jupiter,6 Saturn
+    int showMode = 0; // 0 All,1 Selected,2 Planetary Orbits only? use flags
+    bool showPlanetOrbits = true;
+    bool showAllSegments = true;
+    Eigen::Vector3f focusPos = Eigen::Vector3f::Zero();
+    bool hasFocusPos = false;
 };
 
 const char* kVS = R"(#version 450 core
@@ -62,12 +87,255 @@ void main(){ gl_Position = uMvp * vec4(aPos,1.0); })";
 const char* kFS = R"(#version 450 core
 uniform vec4 uColor; out vec4 FragColor; void main(){ FragColor=uColor; })";
 
-GLuint compileShader(GLenum type,const char* src){ GLuint s=glCreateShader(type); glShaderSource(s,1,&src,nullptr); glCompileShader(s); return s; }
-void initRender(RenderState& r){ GLuint vs=compileShader(GL_VERTEX_SHADER,kVS), fs=compileShader(GL_FRAGMENT_SHADER,kFS); r.program=glCreateProgram(); glAttachShader(r.program,vs); glAttachShader(r.program,fs); glLinkProgram(r.program); glDeleteShader(vs); glDeleteShader(fs); r.uMvp=glGetUniformLocation(r.program,"uMvp"); r.uColor=glGetUniformLocation(r.program,"uColor"); glGenVertexArrays(1,&r.vao); glGenBuffers(1,&r.vbo); r.ok=true; }
+const char* kMeshVS = R"(#version 450 core
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNrm;
+uniform mat4 uMvp;
+uniform mat4 uModel;
+out vec3 vN;
+out vec3 vW;
+void main(){
+    vec4 wp = uModel * vec4(aPos,1.0);
+    vW = wp.xyz;
+    vN = mat3(uModel) * aNrm;
+    gl_Position = uMvp * vec4(aPos,1.0);
+})";
+const char* kRingVS = R"(#version 450 core
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec2 aUv;
+uniform mat4 uMvp;
+uniform mat4 uModel;
+out vec2 vUv;
+out vec3 vW;
+void main(){ vec4 wp=uModel*vec4(aPos,1.0); vW=wp.xyz; vUv=aUv; gl_Position=uMvp*vec4(aPos,1.0); })";
+const char* kRingFS = R"(#version 450 core
+in vec2 vUv; in vec3 vW;
+uniform float uInner; uniform float uOuter; uniform float uAlpha;
+out vec4 FragColor;
+void main(){
+    float r = vUv.x; // 0 inner,1 outer
+    float bands = 0.5 + 0.3*sin(r*140.0) + 0.2*sin(r*320.0+1.0);
+    float cassini = smoothstep(0.38,0.40,r)*(1.0-smoothstep(0.42,0.44,r));
+    vec3 col = mix(vec3(0.72,0.66,0.52), vec3(0.88,0.82,0.70), bands);
+    col *= (1.0 - cassini*0.85);
+    float alpha = uAlpha * smoothstep(0.0,0.02,r) * (1.0-smoothstep(0.98,1.0,r));
+    alpha *= (0.65 + 0.35*bands) * (1.0 - cassini*0.8);
+    FragColor = vec4(col, alpha);
+})";
+const char* kMeshFS = R"(#version 450 core
+in vec3 vN; in vec3 vW;
+uniform vec4 uColor;
+uniform vec3 uLightDir;
+uniform vec3 uCamPos;
+uniform int uKind; // 1 earth,2 moon,3 sun,4 mars,5 jupiter,6 saturn,7 generic
+uniform float uTime;
+out vec4 FragColor;
+float hash(vec3 p){ p = fract(p*0.3183099+vec3(0.1,0.2,0.3)); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+float noise(vec3 x){
+    vec3 p=floor(x), f=fract(x); f=f*f*(3.0-2.0*f);
+    float n000=hash(p+vec3(0,0,0)), n100=hash(p+vec3(1,0,0)), n010=hash(p+vec3(0,1,0)), n110=hash(p+vec3(1,1,0));
+    float n001=hash(p+vec3(0,0,1)), n101=hash(p+vec3(1,0,1)), n011=hash(p+vec3(0,1,1)), n111=hash(p+vec3(1,1,1));
+    float nx00=mix(n000,n100,f.x), nx10=mix(n010,n110,f.x), nx01=mix(n001,n101,f.x), nx11=mix(n011,n111,f.x);
+    float nxy0=mix(nx00,nx10,f.y), nxy1=mix(nx01,nx11,f.y);
+    return mix(nxy0,nxy1,f.z);
+}
+float fbm(vec3 p){ float v=0.0,a=0.5; for(int i=0;i<6;++i){ v+=a*noise(p); p*=2.07; a*=0.5; } return v; }
+vec3 tonemap(vec3 c){ c = c/(c+vec3(0.85)); return pow(c, vec3(1.0/2.2)); }
+void main(){
+    vec3 N = normalize(vN);
+    vec3 V = normalize(uCamPos - vW);
+    vec3 L = normalize(-uLightDir);
+    float ndl = max(dot(N,L), 0.0);
+    float ndv = max(dot(N,V), 0.0);
+    vec3 base = uColor.rgb;
+    if(uKind==3){ // Sun
+        float limb = pow(ndv, 0.35);
+        vec3 col = mix(vec3(1.0,0.62,0.11), vec3(1.0,0.96,0.72), limb);
+        float corona = pow(1.0-ndv, 2.5);
+        col += vec3(1.0,0.55,0.15)*corona*0.8;
+        FragColor = vec4(tonemap(col*1.8), 1.0);
+        return;
+    } else if(uKind==1){ // Earth
+        vec3 p = normalize(vW);
+        float cont = fbm(p*3.2 + vec3(0.0,0.2,0.0));
+        float detail = fbm(p*12.0);
+        float land = smoothstep(0.50, 0.56, cont + detail*0.06);
+        float lat = abs(p.y);
+        float ice = smoothstep(0.72, 0.90, lat + (detail-0.5)*0.12);
+        vec3 ocean = mix(vec3(0.027,0.165,0.369), vec3(0.059,0.322,0.729), smoothstep(-0.2,0.6,detail));
+        vec3 forest = vec3(0.118,0.42,0.22);
+        vec3 desert = vec3(0.761,0.608,0.38);
+        vec3 mountain = vec3(0.431,0.396,0.373);
+        float biome = fbm(p*5.5+vec3(3.1));
+        vec3 landCol = mix(forest, desert, smoothstep(0.45,0.72,biome));
+        landCol = mix(landCol, mountain, smoothstep(0.62,0.78,detail)*land);
+        base = mix(ocean, landCol, land);
+        base = mix(base, vec3(0.957,0.973,1.0), ice);
+        // clouds
+        float clouds = smoothstep(0.58,0.72, fbm(p*7.0 + vec3(uTime*0.002,0.0,uTime*0.001)));
+        clouds *= (0.5 + 0.5*fbm(p*14.0));
+        float spec = pow(max(dot(reflect(-L,N),V),0.0), 64.0) * (1.0-land) * (1.0-ice) * (1.0-clouds);
+        float fres = pow(1.0-ndv, 4.5);
+        float night = smoothstep(-0.18, 0.12, dot(N,L));
+        vec3 day = base*(0.08 + 1.35*ndl) + vec3(1.0)*spec*1.4;
+        day = mix(day, vec3(0.95)*(0.2+ndl), clouds*0.55);
+        vec3 nightCol = base*0.015 + vec3(0.01,0.02,0.05)*fres*0.15;
+        vec3 col = mix(nightCol, day, night);
+        col += vec3(0.22,0.74,0.97)*fres*0.55;
+        // twilight
+        col += vec3(0.35,0.18,0.08)*pow(max(1.0-abs(dot(N,L))*3.0,0.0),2.0)*0.15;
+        FragColor = vec4(tonemap(col), 1.0);
+        return;
+    } else if(uKind==2){ // Moon
+        vec3 p = normalize(vW);
+        float c1 = fbm(p*5.0); float c2 = fbm(p*16.0); float c3 = fbm(p*32.0);
+        float maria = smoothstep(0.45,0.62,c1);
+        vec3 baseCol = mix(vec3(0.722,0.741,0.769), vec3(0.29,0.306,0.329), maria);
+        float crater = smoothstep(0.58,0.66,c2) * (1.0-smoothstep(0.66,0.76,c3));
+        baseCol = mix(baseCol, vec3(0.22), crater*0.7);
+        baseCol += (c3-0.5)*0.06;
+        float fres = pow(1.0-ndv, 3.0);
+        vec3 col = baseCol*(0.04 + 1.5*ndl) + vec3(0.2)*fres*0.08;
+        FragColor = vec4(tonemap(col), 1.0);
+        return;
+    } else if(uKind==4){ // Mars
+        vec3 p = normalize(vW);
+        float n1=fbm(p*4.0), n2=fbm(p*10.0);
+        vec3 rust = mix(vec3(0.757,0.267,0.055), vec3(0.886,0.482,0.345), n2);
+        vec3 basalt = vec3(0.36,0.149,0.078);
+        base = mix(rust, basalt, smoothstep(0.55,0.75,n1));
+        float lat=abs(p.y); float ice=smoothstep(0.82,0.94,lat+(n2-0.5)*0.08);
+        base = mix(base, vec3(0.95,0.96,0.98), ice);
+        float fres = pow(1.0-ndv, 4.0);
+        vec3 col = base*(0.06+1.3*ndl) + vec3(0.9,0.65,0.45)*fres*0.25;
+        FragColor = vec4(tonemap(col),1.0); return;
+    } else if(uKind==5){ // Jupiter
+        float bands = sin(vW.y*18.0 + fbm(normalize(vW)*6.0)*2.5);
+        vec3 zone = vec3(0.918,0.878,0.835);
+        vec3 belt1= vec3(0.784,0.427,0.231);
+        vec3 belt2= vec3(0.561,0.278,0.133);
+        base = mix(zone, belt1, smoothstep(0.0,0.5,bands));
+        base = mix(base, belt2, smoothstep(0.6,1.0,bands)*0.5);
+        float spot = 1.0-smoothstep(0.0,0.18,length(normalize(vW).xy-vec2(0.3,-0.15)));
+        base = mix(base, vec3(0.75,0.28,0.18), spot*0.6);
+        float fres = pow(1.0-ndv,3.0);
+        vec3 col = base*(0.08+1.25*ndl) + base*fres*0.15;
+        FragColor = vec4(tonemap(col),1.0); return;
+    } else if(uKind==6){ // Saturn
+        float bands = sin(vW.y*14.0 + fbm(normalize(vW)*5.0)*1.8);
+        base = mix(vec3(0.902,0.784,0.541), vec3(0.769,0.624,0.369), smoothstep(-0.2,0.6,bands));
+        float fres=pow(1.0-ndv,3.0);
+        vec3 col = base*(0.08+1.2*ndl)+base*fres*0.12;
+        FragColor = vec4(tonemap(col),1.0); return;
+    }
+    float fres = pow(1.0-ndv, 3.0);
+    FragColor = vec4(tonemap(base*(0.1+ndl) + fres*0.08), uColor.a);
+})";
+
+GLuint compileShader(GLenum type,const char* src){
+    GLuint s=glCreateShader(type); glShaderSource(s,1,&src,nullptr); glCompileShader(s);
+    GLint ok=0; glGetShaderiv(s,GL_COMPILE_STATUS,&ok);
+    if(!ok){ char log[2048]; glGetShaderInfoLog(s,2048,nullptr,log); std::fprintf(stderr,"Shader compile error: %s\n",log); }
+    return s;
+}
+void initRender(RenderState& r){
+    GLuint vs=compileShader(GL_VERTEX_SHADER,kVS), fs=compileShader(GL_FRAGMENT_SHADER,kFS);
+    r.program=glCreateProgram(); glAttachShader(r.program,vs); glAttachShader(r.program,fs); glLinkProgram(r.program);
+    glDeleteShader(vs); glDeleteShader(fs);
+    r.uMvp=glGetUniformLocation(r.program,"uMvp"); r.uColor=glGetUniformLocation(r.program,"uColor");
+    glGenVertexArrays(1,&r.vao); glGenBuffers(1,&r.vbo);
+
+    GLuint mvs=compileShader(GL_VERTEX_SHADER,kMeshVS), mfs=compileShader(GL_FRAGMENT_SHADER,kMeshFS);
+    r.meshProgram=glCreateProgram(); glAttachShader(r.meshProgram,mvs); glAttachShader(r.meshProgram,mfs); glLinkProgram(r.meshProgram);
+    glDeleteShader(mvs); glDeleteShader(mfs);
+    r.uMeshMvp=glGetUniformLocation(r.meshProgram,"uMvp");
+    r.uMeshModel=glGetUniformLocation(r.meshProgram,"uModel");
+    r.uMeshColor=glGetUniformLocation(r.meshProgram,"uColor");
+    r.uMeshLight=glGetUniformLocation(r.meshProgram,"uLightDir");
+    r.uMeshCam=glGetUniformLocation(r.meshProgram,"uCamPos");
+    r.uMeshKind=glGetUniformLocation(r.meshProgram,"uKind");
+    r.uMeshTime=glGetUniformLocation(r.meshProgram,"uTime");
+
+    // sphere mesh
+    std::vector<float> verts; std::vector<unsigned int> idx;
+    const int stacks=32, slices=48;
+    for(int i=0;i<=stacks;++i){
+        float v=(float)i/stacks; float phi=v*(float)M_PI - (float)M_PI*0.5f;
+        for(int j=0;j<=slices;++j){
+            float u=(float)j/slices; float th=u*2.0f*(float)M_PI;
+            float x=std::cos(phi)*std::cos(th), y=std::cos(phi)*std::sin(th), z=std::sin(phi);
+            verts.insert(verts.end(),{x,y,z,x,y,z});
+        }
+    }
+    for(int i=0;i<stacks;++i){
+        for(int j=0;j<slices;++j){
+            unsigned int a=i*(slices+1)+j, b=a+slices+1;
+            idx.insert(idx.end(),{a,b,a+1,b,b+1,a+1});
+        }
+    }
+    r.meshIndexCount=(GLsizei)idx.size();
+    glGenVertexArrays(1,&r.meshVao); glGenBuffers(1,&r.meshVbo); glGenBuffers(1,&r.meshIbo);
+    glBindVertexArray(r.meshVao);
+    glBindBuffer(GL_ARRAY_BUFFER,r.meshVbo); glBufferData(GL_ARRAY_BUFFER, verts.size()*sizeof(float), verts.data(), GL_STATIC_DRAW);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,r.meshIbo); glBufferData(GL_ELEMENT_ARRAY_BUFFER, idx.size()*sizeof(unsigned int), idx.data(), GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0); glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,6*sizeof(float),(void*)0);
+    glEnableVertexAttribArray(1); glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,6*sizeof(float),(void*)(3*sizeof(float)));
+    glBindVertexArray(0);
+
+    // ring program/mesh (unit disk strip in XY, scaled by model)
+    GLuint rvs=compileShader(GL_VERTEX_SHADER,kRingVS), rfs=compileShader(GL_FRAGMENT_SHADER,kRingFS);
+    r.ringProgram=glCreateProgram(); glAttachShader(r.ringProgram,rvs); glAttachShader(r.ringProgram,rfs); glLinkProgram(r.ringProgram);
+    glDeleteShader(rvs); glDeleteShader(rfs);
+    r.uRingMvp=glGetUniformLocation(r.ringProgram,"uMvp");
+    r.uRingModel=glGetUniformLocation(r.ringProgram,"uModel");
+    r.uRingInner=glGetUniformLocation(r.ringProgram,"uInner");
+    r.uRingOuter=glGetUniformLocation(r.ringProgram,"uOuter");
+    r.uRingAlpha=glGetUniformLocation(r.ringProgram,"uAlpha");
+    std::vector<float> rv; std::vector<unsigned int> ri;
+    const int segs=128;
+    for(int i=0;i<=segs;++i){ float t=(float)i/segs*2.0f*(float)M_PI; float c=std::cos(t), s=std::sin(t);
+        // inner, outer; uv.x = radial 0..1
+        rv.insert(rv.end(),{1.0f*c,1.0f*s,0.0f,0.0f,0.0f});
+        rv.insert(rv.end(),{2.0f*c,2.0f*s,0.0f,1.0f,0.0f});
+    }
+    for(int i=0;i<segs;++i){ unsigned int a=i*2,b=a+1,c=a+2,d=a+3; ri.insert(ri.end(),{a,c,b,b,c,d}); }
+    r.ringIndexCount=(GLsizei)ri.size();
+    glGenVertexArrays(1,&r.ringVao); glGenBuffers(1,&r.ringVbo); glGenBuffers(1,&r.ringIbo);
+    glBindVertexArray(r.ringVao);
+    glBindBuffer(GL_ARRAY_BUFFER,r.ringVbo); glBufferData(GL_ARRAY_BUFFER, rv.size()*sizeof(float), rv.data(), GL_STATIC_DRAW);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER,r.ringIbo); glBufferData(GL_ELEMENT_ARRAY_BUFFER, ri.size()*sizeof(unsigned int), ri.data(), GL_STATIC_DRAW);
+    glEnableVertexAttribArray(0); glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,5*sizeof(float),(void*)0);
+    glEnableVertexAttribArray(1); glVertexAttribPointer(1,2,GL_FLOAT,GL_FALSE,5*sizeof(float),(void*)(3*sizeof(float)));
+    glBindVertexArray(0);
+    r.ok=true;
+}
 
 Eigen::Matrix4f perspectiveReverseZ(float fovy,float aspect,float znear){ float f=1.0f/std::tan(fovy*0.5f); Eigen::Matrix4f m=Eigen::Matrix4f::Zero(); m(0,0)=f/aspect; m(1,1)=f; m(2,3)=znear; m(3,2)=-1.0f; return m; }
 Eigen::Matrix4f lookAt(const Eigen::Vector3f& eye,const Eigen::Vector3f& c,const Eigen::Vector3f& up){ Eigen::Vector3f f=(c-eye).normalized(), s=f.cross(up).normalized(), u=s.cross(f); Eigen::Matrix4f m=Eigen::Matrix4f::Identity(); m(0,0)=s.x();m(0,1)=s.y();m(0,2)=s.z(); m(1,0)=u.x();m(1,1)=u.y();m(1,2)=u.z(); m(2,0)=-f.x();m(2,1)=-f.y();m(2,2)=-f.z(); m(0,3)=-s.dot(eye); m(1,3)=-u.dot(eye); m(2,3)=f.dot(eye); return m; }
 void drawLines(RenderState& r,const GpuLine& ln,const Eigen::Matrix4f& mvp){ if(ln.v.empty())return; glUseProgram(r.program); glUniformMatrix4fv(r.uMvp,1,GL_FALSE,mvp.data()); glUniform4f(r.uColor,ln.c.x,ln.c.y,ln.c.z,ln.c.w); glBindVertexArray(r.vao); glBindBuffer(GL_ARRAY_BUFFER,r.vbo); glBufferData(GL_ARRAY_BUFFER,(GLsizeiptr)(ln.v.size()*sizeof(float)),ln.v.data(),GL_STREAM_DRAW); glEnableVertexAttribArray(0); glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,3*sizeof(float),(void*)0); glLineWidth(ln.w); glDrawArrays(ln.mode,0,(GLsizei)(ln.v.size()/3)); }
+void drawMesh(RenderState& r, const GpuMesh& m, const Eigen::Matrix4f& mvp, const Eigen::Vector3f& lightDir, const Eigen::Vector3f& camPos, float timeSec){
+    glUseProgram(r.meshProgram);
+    glUniformMatrix4fv(r.uMeshMvp,1,GL_FALSE,mvp.data());
+    glUniformMatrix4fv(r.uMeshModel,1,GL_FALSE,m.model.data());
+    glUniform4f(r.uMeshColor,m.color.x,m.color.y,m.color.z,m.color.w);
+    glUniform3f(r.uMeshLight,lightDir.x(),lightDir.y(),lightDir.z());
+    glUniform3f(r.uMeshCam,camPos.x(),camPos.y(),camPos.z());
+    glUniform1i(r.uMeshKind,m.kind);
+    glUniform1f(r.uMeshTime,timeSec);
+    glBindVertexArray(r.meshVao);
+    glDrawElements(GL_TRIANGLES, r.meshIndexCount, GL_UNSIGNED_INT, 0);
+}
+void drawRing(RenderState& r, const GpuRing& g, const Eigen::Matrix4f& mvp){
+    glUseProgram(r.ringProgram);
+    glUniformMatrix4fv(r.uRingMvp,1,GL_FALSE,mvp.data());
+    glUniformMatrix4fv(r.uRingModel,1,GL_FALSE,g.model.data());
+    glUniform1f(r.uRingInner,g.inner); glUniform1f(r.uRingOuter,g.outer); glUniform1f(r.uRingAlpha,g.alpha);
+    glBindVertexArray(r.ringVao);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDrawElements(GL_TRIANGLES, r.ringIndexCount, GL_UNSIGNED_INT, 0);
+    glDisable(GL_BLEND);
+}
 
 void pushLine(GpuLine& g, const Eigen::Vector3f& a, const Eigen::Vector3f& b){ g.v.insert(g.v.end(),{a.x(),a.y(),a.z(),b.x(),b.y(),b.z()}); }
 void addSphere(std::vector<GpuLine>& scene, const Eigen::Vector3f& center, float radius, const ImVec4& col, int rings=18, int segs=36){
@@ -77,58 +345,202 @@ void addSphere(std::vector<GpuLine>& scene, const Eigen::Vector3f& center, float
     scene.push_back(std::move(lat)); scene.push_back(std::move(lon));
 }
 
+static Eigen::Matrix3d rotX(double a){ Eigen::Matrix3d r=Eigen::Matrix3d::Identity(); double c=std::cos(a),s=std::sin(a); r(1,1)=c;r(1,2)=-s;r(2,1)=s;r(2,2)=c; return r; }
+static Eigen::Matrix3d rotZ(double a){ Eigen::Matrix3d r=Eigen::Matrix3d::Identity(); double c=std::cos(a),s=std::sin(a); r(0,0)=c;r(0,1)=-s;r(1,0)=s;r(1,1)=c; return r; }
+
+struct FrameContext {
+    int viewFrame=0; // 0 J2000 ECI Earth-centered,1 Heliocentric Ecliptic Sun-centered,2 Earth-Moon Rotating,3 ECEF
+    double epochTdb=0.0;
+    Eigen::Vector3d earthPosHelio=Eigen::Vector3d::Zero();
+    Eigen::Vector3d earthVelHelio=Eigen::Vector3d::Zero();
+    Eigen::Vector3d moonPosEarth=Eigen::Vector3d::Zero();
+    Eigen::Matrix3d R_eci_to_ecef=Eigen::Matrix3d::Identity();
+    Eigen::Matrix3d R_syn=Eigen::Matrix3d::Identity();
+};
+
+static Eigen::Vector3d heliocentricToFrame(const Eigen::Vector3d& pHelio, const FrameContext& fc){
+    constexpr double obliq = 23.43928 * 3.14159265358979323846 / 180.0;
+    Eigen::Matrix3d eclToEq = rotX(obliq);
+    Eigen::Vector3d pEq = eclToEq * pHelio; // heliocentric equatorial/J2000-like
+    if(fc.viewFrame==1){
+        // Heliocentric Ecliptic: show ecliptic coords
+        return pHelio;
+    }
+    // Earth-centered frames
+    Eigen::Vector3d pEci = pEq - eclToEq * fc.earthPosHelio;
+    if(fc.viewFrame==0) return pEci;
+    if(fc.viewFrame==3) return fc.R_eci_to_ecef * pEci;
+    if(fc.viewFrame==2){ // Earth-Moon synodic rotating, origin at Earth-Moon barycenter approx; use Earth-centered then rotate by moon dir
+        // Build synodic: x from barycenter to Moon, z along angular momentum; simplify: rotate ECI so Moon is on +X in XY
+        Eigen::Vector3d moonEq = eclToEq * fc.moonPosEarth; // earth-centered
+        Eigen::Vector3d x = moonEq; double xn=x.norm(); if(xn>1e-9) x/=xn; else x=Eigen::Vector3d::UnitX();
+        Eigen::Vector3d z = Eigen::Vector3d::UnitZ(); // approx
+        Eigen::Vector3d y = z.cross(x); double yn=y.norm(); if(yn>1e-9) y/=yn; else y=Eigen::Vector3d::UnitY();
+        z = x.cross(y);
+        Eigen::Matrix3d R; R.row(0)=x.transpose(); R.row(1)=y.transpose(); R.row(2)=z.transpose(); // ECI->synodic
+        Eigen::Vector3d bary = moonEq * (4.9048695e12/(3.986004418e14+4.9048695e12));
+        return R * (pEci - bary);
+    }
+    return pEci;
+}
+
 void buildScene(AppState& app){
     app.scene.clear();
-    GpuLine grid{{}, ImVec4(0.15f,0.18f,0.22f,1), 1.0f, GL_LINES};
-    for(int i=-12;i<=12;++i){ float t=i*0.25f; pushLine(grid,{ -3,t,0},{3,t,0}); pushLine(grid,{t,-3,0},{t,3,0}); }
-    app.scene.push_back(grid);
-    if(!app.run.result || app.run.result->samples.empty()) return;
-    const auto& samples=app.run.result->samples;
-    Eigen::Vector3d origin=Eigen::Vector3d::Zero();
-    double scale=1.0; for(const auto& s:samples) scale=std::max(scale,(s.position_m-origin).norm());
-    scale=std::max(scale,7.0e6); double inv=1.0/scale;
-    auto M=[&](const Eigen::Vector3d& p){ Eigen::Vector3d q=(p-origin)*inv; return Eigen::Vector3f((float)q.x(),(float)q.y(),(float)q.z()); };
-
-    // Central body sphere (Earth default)
-    double bodyR=6.3781366e6*inv;
-    addSphere(app.scene, Eigen::Vector3f::Zero(), (float)bodyR, ImVec4(0.20f,0.45f,0.95f,1.0f));
-    // Axial tilt indicator (23.44 deg)
-    GpuLine axis{{}, ImVec4(0.9f,0.9f,0.9f,1.0f), 2.0f, GL_LINES};
-    float tilt=23.44f*(float)M_PI/180.0f; Eigen::Vector3f ap(0,-std::sin(tilt)*(float)bodyR*1.3f,std::cos(tilt)*(float)bodyR*1.3f), an=-ap; pushLine(axis,an,ap); app.scene.push_back(axis);
-
-    // Eclipse shadow cone along -Sun
-    Eigen::Vector3d sunDir(-1.0,0.15,0.05); sunDir.normalize();
-    Eigen::Vector3d u=sunDir.cross(Eigen::Vector3d::UnitZ()); if(u.norm()<1e-6) u=sunDir.cross(Eigen::Vector3d::UnitY()); u.normalize(); Eigen::Vector3d v=sunDir.cross(u).normalized();
-    GpuLine shadow{{}, ImVec4(0.25f,0.25f,0.35f,0.6f), 1.0f, GL_LINES};
-    for(int i=0;i<64;++i){ double a0=2*M_PI*i/64.0,a1=2*M_PI*(i+1)/64.0; Eigen::Vector3d r0=u*std::cos(a0)+v*std::sin(a0), r1=u*std::cos(a1)+v*std::sin(a1);
-        Eigen::Vector3d p0=(-sunDir*6.3781366e6)+r0*6.3781366e6; Eigen::Vector3d p1=(-sunDir*6.3781366e6)+r1*6.3781366e6; Eigen::Vector3d q0=p0-sunDir*scale*2.2;
-        pushLine(shadow,M(p0),M(q0)); pushLine(shadow,M(p0),M(p1)); }
-    app.scene.push_back(shadow);
-
-    // Trajectory arcs color-coded by segment index heuristic
-    GpuLine traj{{}, ImVec4(1.0f,0.72f,0.22f,1.0f), 2.4f, GL_LINE_STRIP};
-    for(const auto& s:samples){ auto p=M(s.position_m); traj.v.insert(traj.v.end(),{p.x(),p.y(),p.z()}); }
-    app.scene.push_back(traj);
-
-    // Markers: apsides and segment/sample endpoints
-    GpuLine markers{{}, ImVec4(0.95f,0.95f,1.0f,1.0f), 1.5f, GL_LINES};
-    auto cross=[&](const Eigen::Vector3d& pos,float sz,ImVec4 col){ auto p=M(pos); GpuLine g{{},col,1.8f,GL_LINES}; pushLine(g,p+Eigen::Vector3f(-sz,0,0),p+Eigen::Vector3f(sz,0,0)); pushLine(g,p+Eigen::Vector3f(0,-sz,0),p+Eigen::Vector3f(0,sz,0)); pushLine(g,p+Eigen::Vector3f(0,0,-sz),p+Eigen::Vector3f(0,0,sz)); app.scene.push_back(g); };
-    cross(samples.front().position_m,0.03f,ImVec4(0.2f,1.0f,0.4f,1));
-    cross(samples.back().position_m,0.03f,ImVec4(1.0f,0.4f,0.2f,1));
-    if(samples.size()>3){
-        for(size_t i=1;i+1<samples.size();++i){ double r0=samples[i-1].position_m.norm(), r1=samples[i].position_m.norm(), r2=samples[i+1].position_m.norm();
-            if((r1>r0 && r1>r2) || (r1<r0 && r1<r2)) cross(samples[i].position_m,0.02f,ImVec4(0.9f,0.4f,1.0f,1)); }
+    app.meshes.clear();
+    app.rings.clear();
+    // starfield
+    {
+        GpuLine stars{{}, ImVec4(0.9f,0.95f,1.0f,0.85f), 1.0f, GL_POINTS};
+        std::mt19937 rng(42); std::uniform_real_distribution<float> d(-1.0f,1.0f); std::uniform_real_distribution<float> c(0.0f,1.0f);
+        for(int i=0;i<1800;++i){
+            Eigen::Vector3f p(d(rng),d(rng),d(rng)); if(p.norm()<1e-3f) continue; p=p.normalized()*18.0f;
+            float tint=c(rng);
+            // color encoded by packing into position? No, keep white; draw as points
+            stars.v.insert(stars.v.end(), {p.x(),p.y(),p.z()});
+        }
+        app.scene.push_back(std::move(stars));
     }
-    // delta-v vectors from impulse/finite burn segments in mission
-    GpuLine dv{{}, ImVec4(1.0f,0.2f,0.2f,1.0f), 2.0f, GL_LINES};
-    for(const auto& seg: app.mission.segments){
-        if(const auto* imp=std::get_if<Impulse>(&seg.payload)){
-            auto p=M(samples.back().position_m); Eigen::Vector3f d((float)imp->dvxMetersPerSecond,(float)imp->dvyMetersPerSecond,(float)imp->dvzMetersPerSecond); float n=d.norm(); if(n>1e-6f){ d=d/n*0.12f; pushLine(dv,p,p+d); }
-        } else if(const auto* fb=std::get_if<FiniteBurn>(&seg.payload)){
-            auto p=M(samples.back().position_m); Eigen::Vector3f d((float)fb->directionX,(float)fb->directionY,(float)fb->directionZ); float n=d.norm(); if(n>1e-6f){ d=d/n*0.12f; pushLine(dv,p,p+d); }
+
+    astro::LowPrecisionAnalyticEphemeris eph;
+    double epoch = 0.0;
+    if(app.run.result && !app.run.result->samples.empty()) epoch = app.run.result->samples.front().epoch.tdb_seconds;
+    else epoch = app.mission.segments.empty()?0.0:0.0;
+    FrameContext fc; fc.viewFrame=app.viewFrame; fc.epochTdb=epoch;
+    try{
+        auto es = eph.state("Earth","Sun",astro::Epoch{epoch});
+        fc.earthPosHelio = es.state.position_m; fc.earthVelHelio = es.state.velocity_mps;
+        auto ms = eph.state("Moon","Earth",astro::Epoch{epoch});
+        fc.moonPosEarth = ms.state.position_m;
+    } catch(...) {}
+    // ECEF rotation approx from epoch (ignore precession/nutation for viz)
+    double theta = 7.2921150e-5 * epoch;
+    fc.R_eci_to_ecef = rotZ(theta);
+
+    // trajectory samples in frame
+    std::vector<Eigen::Vector3d> trajPts;
+    if(app.run.result && !app.run.result->samples.empty()){
+        const auto& samples=app.run.result->samples;
+        for(const auto& sp:samples){
+            constexpr double obliq = 23.43928 * 3.14159265358979323846 / 180.0;
+            Eigen::Matrix3d eclToEq = rotX(obliq);
+            Eigen::Vector3d pHelio;
+            // Heuristic: if radius from origin is > 2e9m, treat as heliocentric/J2000 Sun-centered already.
+            if(sp.position_m.norm() > 2.0e9) {
+                pHelio = eclToEq.transpose() * sp.position_m; // J2000 equatorial -> ecliptic-ish heliocentric
+            } else {
+                pHelio = (eclToEq.transpose()*sp.position_m) + fc.earthPosHelio;
+            }
+            if(fc.viewFrame==1) trajPts.push_back(pHelio);
+            else trajPts.push_back(heliocentricToFrame(pHelio, fc));
         }
     }
-    app.scene.push_back(dv);
+
+    // compute scale
+    double scale=1.0;
+    for(const auto& p:trajPts) scale=std::max(scale,p.norm());
+    // include planet distances
+    std::vector<std::string> bodies={"Sun","Mercury","Venus","Earth","Moon","Mars","Jupiter","Saturn"};
+    for(const auto& b:bodies){
+        try{
+            auto st = eph.state(b,"Sun",astro::Epoch{epoch});
+            auto pF = heliocentricToFrame(st.state.position_m, fc);
+            scale=std::max(scale,pF.norm());
+        } catch(...) {}
+    }
+    if(fc.viewFrame==1) scale=std::max(scale, 5.2*astro::astronomical_unit_m);
+    else scale=std::max(scale, 7.0e6);
+    double inv = 1.0/(scale*1.1);
+    auto M=[&](const Eigen::Vector3d& p){ Eigen::Vector3d q=p*inv; return Eigen::Vector3f((float)q.x(),(float)q.y(),(float)q.z()); };
+
+    // planets
+    auto addBody=[&](const std::string& name,int kind,ImVec4 col){
+        try{
+            const auto& bc = astro::BodyCatalog::get(name);
+            auto st = eph.state(name,"Sun",astro::Epoch{epoch});
+            Eigen::Vector3f pos = M(heliocentricToFrame(st.state.position_m, fc));
+            float r = (float)(bc.equatorial_radius_m.value()*inv);
+            r = std::max(r, 0.003f);
+            GpuMesh m; m.kind=kind; m.color=col; m.radius=r;
+            m.model=Eigen::Matrix4f::Identity(); m.model(0,0)=r;m.model(1,1)=r;m.model(2,2)=r;
+            m.model(0,3)=pos.x(); m.model(1,3)=pos.y(); m.model(2,3)=pos.z();
+            // axial tilt around X for display simplicity
+            float tilt=(float)bc.axial_tilt_rad;
+            Eigen::Matrix4f rot=Eigen::Matrix4f::Identity();
+            float c=std::cos(tilt),s=std::sin(tilt);
+            rot(1,1)=c;rot(1,2)=-s;rot(2,1)=s;rot(2,2)=c;
+            Eigen::Matrix4f sm=Eigen::Matrix4f::Identity(); sm(0,0)=r;sm(1,1)=r;sm(2,2)=r;
+            m.model = Eigen::Matrix4f::Identity();
+            m.model(0,3)=pos.x(); m.model(1,3)=pos.y(); m.model(2,3)=pos.z();
+            m.model.block<3,3>(0,0)=rot.block<3,3>(0,0)*sm.block<3,3>(0,0);
+            app.meshes.push_back(m);
+            // Saturn rings
+            if(name=="Saturn"){
+                GpuRing rg; rg.model=m.model; float innerR=r*1.2f, outerR=r*2.3f;
+                // ring mesh is unit inner 1 outer 2 in XY, scale to actual radii
+                Eigen::Matrix4f rm=Eigen::Matrix4f::Identity(); rm(0,0)=innerR; rm(1,1)=innerR; rm(2,2)=1.0f;
+                rg.model = m.model * rm;
+                rg.alpha=0.75f; app.rings.push_back(rg);
+            }
+        } catch(...) {}
+    };
+    addBody("Sun",3,ImVec4(1,0.9f,0.5f,1));
+    addBody("Mercury",7,ImVec4(0.6f,0.6f,0.6f,1));
+    addBody("Venus",7,ImVec4(0.85f,0.75f,0.55f,1));
+    addBody("Earth",1,ImVec4(0.2f,0.45f,0.9f,1));
+    addBody("Moon",2,ImVec4(0.7f,0.7f,0.7f,1));
+    addBody("Mars",4,ImVec4(0.8f,0.35f,0.2f,1));
+    addBody("Jupiter",5,ImVec4(0.85f,0.7f,0.55f,1));
+    addBody("Saturn",6,ImVec4(0.9f,0.8f,0.55f,1));
+
+    // focus position
+    app.hasFocusPos=false;
+    if(app.focusTarget==0){
+        if(!trajPts.empty()){ app.focusPos = M(trajPts.back()); app.hasFocusPos=true; }
+    } else {
+        const char* names[]={"","Earth","Moon","Sun","Mars","Jupiter","Saturn"};
+        std::string n=names[app.focusTarget];
+        try{ auto st=eph.state(n,"Sun",astro::Epoch{epoch}); app.focusPos=M(heliocentricToFrame(st.state.position_m,fc)); app.hasFocusPos=true; }catch(...){}
+    }
+
+    // planetary orbits
+    if(app.showPlanetOrbits){
+        auto addOrbit=[&](const std::string& name, ImVec4 col){
+            try{
+                GpuLine orb{{},col,1.0f,GL_LINE_LOOP};
+                for(int i=0;i<180;++i){
+                    double t = epoch + (double)i/180.0 * 365.25*86400.0 * (name=="Mercury"?0.24:name=="Venus"?0.62:name=="Earth"?1.0:name=="Mars"?1.88:name=="Jupiter"?11.86:name=="Saturn"?29.45:27.3/365.25);
+                    auto st = (name=="Moon") ? eph.state("Moon","Sun",astro::Epoch{t}) : eph.state(name,"Sun",astro::Epoch{t});
+                    auto p=M(heliocentricToFrame(st.state.position_m,fc));
+                    orb.v.insert(orb.v.end(),{p.x(),p.y(),p.z()});
+                }
+                app.scene.push_back(orb);
+            } catch(...) {}
+        };
+        if(fc.viewFrame==1){ addOrbit("Mercury",ImVec4(0.4f,0.4f,0.45f,0.3f)); addOrbit("Venus",ImVec4(0.6f,0.55f,0.4f,0.3f)); addOrbit("Earth",ImVec4(0.3f,0.5f,0.8f,0.35f)); addOrbit("Mars",ImVec4(0.7f,0.35f,0.25f,0.3f)); addOrbit("Jupiter",ImVec4(0.7f,0.6f,0.45f,0.25f)); addOrbit("Saturn",ImVec4(0.75f,0.68f,0.45f,0.25f)); }
+        addOrbit("Moon",ImVec4(0.7f,0.7f,0.8f,0.25f));
+    }
+
+    // trajectory
+    if(!trajPts.empty()){
+        GpuLine traj{{}, ImVec4(0.133f,1.0f,0.533f,1.0f), 2.8f, GL_LINE_STRIP};
+        for(const auto& p:trajPts){ auto q=M(p); traj.v.insert(traj.v.end(),{q.x(),q.y(),q.z()}); }
+        // glow pass as second line
+        GpuLine glow{{}, ImVec4(0.133f,1.0f,0.533f,0.25f), 6.0f, GL_LINE_STRIP}; glow.v=traj.v;
+        app.scene.push_back(glow);
+        app.scene.push_back(traj);
+
+        auto cross=[&](const Eigen::Vector3d& pos,float sz,ImVec4 col){ auto p=M(pos); GpuLine g{{},col,1.8f,GL_LINES}; pushLine(g,p+Eigen::Vector3f(-sz,0,0),p+Eigen::Vector3f(sz,0,0)); pushLine(g,p+Eigen::Vector3f(0,-sz,0),p+Eigen::Vector3f(0,sz,0)); pushLine(g,p+Eigen::Vector3f(0,0,-sz),p+Eigen::Vector3f(0,0,sz)); app.scene.push_back(g); };
+        cross(trajPts.front(),0.03f,ImVec4(0.2f,1.0f,0.4f,1));
+        cross(trajPts.back(),0.03f,ImVec4(1.0f,0.4f,0.2f,1));
+    }
+
+    // coordinate triad at origin
+    {
+        float ssz=(float)(scale*inv*0.08);
+        GpuLine ax{{}, ImVec4(1,1,1,1), 2.0f, GL_LINES};
+        pushLine(ax,{0,0,0},{ssz,0,0}); pushLine(ax,{0,0,0},{0,ssz,0}); pushLine(ax,{0,0,0},{0,0,ssz});
+        app.scene.push_back(ax);
+    }
 }
 
 void startRun(AppState& app){
@@ -325,6 +737,15 @@ void drawTopToolbar(AppState& app, float menuH, float toolbarH){
         ImGui::SameLine();
         ImGui::TextDisabled("| Frame: %s", app.camera.rotatingFrame?"CR3BP rotating":"Inertial/J2000");
         tip("Display Frame: Inertial/J2000 shows non-rotating inertial view. CR3BP rotating locks display to synodic rotating frame for Earth-Moon CR3BP visualization.");
+        ImGui::SameLine();
+        if (ImGui::Button(app.timelinePlaying ? "Pause##tl" : "Play##tl")) app.timelinePlaying = !app.timelinePlaying;
+        tip("Timeline Play/Pause: Animates spacecraft marker along propagated samples.");
+        ImGui::SameLine();
+        float tmax = 1.0f;
+        if (app.run.result && !app.run.result->samples.empty()) tmax = (float)std::max(1e-6, app.run.result->samples.back().epoch.tdb_seconds - app.run.result->samples.front().epoch.tdb_seconds);
+        ImGui::SetNextItemWidth(180);
+        ImGui::SliderFloat("##timeline", &app.timelineT, 0.0f, tmax, "t=%.0fs");
+        tip("Timeline Scrubber [s]: Move through mission time. Spacecraft marker in 3D view follows this time.");
     }
     ImGui::End();
     ImGui::PopStyleVar(3);
@@ -445,25 +866,70 @@ void drawViewport(AppState& app){
 
     glBindFramebuffer(GL_FRAMEBUFFER,fbo); glViewport(0,0,fbw,fbh);
     glEnable(GL_DEPTH_TEST); glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE); glClearDepthf(0.0f); glDepthFunc(GL_GEQUAL);
-    glClearColor(0,0,0,1); glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    glClearColor(0.0f,0.0f,0.01f,1.0f); glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     float aspect=(float)fbw/(float)std::max(1,fbh);
     Eigen::Matrix4f proj = perspectiveReverseZ(45.0f*(float)M_PI/180.0f, aspect, 0.01f);
     float cy=std::cos(app.camera.yaw), sy=std::sin(app.camera.yaw), cp=std::cos(app.camera.pitch), sp=std::sin(app.camera.pitch);
     Eigen::Vector3f eye = app.camera.target + Eigen::Vector3f(cy*cp,sy*cp,sp)*app.camera.distance;
+    if(app.hasFocusPos) app.camera.target = app.camera.target + (app.focusPos - app.camera.target) * 0.15f;
+    eye = app.camera.target + Eigen::Vector3f(cy*cp,sy*cp,sp)*app.camera.distance;
     Eigen::Matrix4f view = lookAt(eye, app.camera.target, Eigen::Vector3f(0,0,1));
     Eigen::Matrix4f model = Eigen::Matrix4f::Identity();
-    if(app.camera.rotatingFrame){ // simple CR3BP-style display rotation about Z for visual lock
-        static float rot=0.0f; rot += 0.002f; float c=std::cos(rot), s=std::sin(rot); model(0,0)=c; model(0,1)=-s; model(1,0)=s; model(1,1)=c; }
+    if(app.camera.rotatingFrame){ static float rot=0.0f; rot += 0.002f; float c=std::cos(rot), s=std::sin(rot); model(0,0)=c; model(0,1)=-s; model(1,0)=s; model(1,1)=c; }
     Eigen::Matrix4f mvp = proj*view*model;
+    Eigen::Vector3f lightDir = Eigen::Vector3f(-1.0f,0.2f,0.1f).normalized();
+    for(const auto& mesh : app.meshes) drawMesh(app.render, mesh, mvp, lightDir, eye, (float)ImGui::GetTime());
+    for(const auto& rg : app.rings) drawRing(app.render, rg, mvp);
+    glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE); // additive-ish for glow lines
     for(const auto& ln: app.scene) drawLines(app.render, ln, mvp);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); glDisable(GL_BLEND);
+
+    // timeline-driven spacecraft marker (transformed in buildScene space is complex; approximate by reusing raw sample in current frame scale)
+    if(app.run.result && !app.run.result->samples.empty()){
+        if(app.timelinePlaying){ double t0=app.run.result->samples.front().epoch.tdb_seconds, t1=app.run.result->samples.back().epoch.tdb_seconds; double dur=std::max(1e-6,t1-t0); app.timelineT += ImGui::GetIO().DeltaTime * app.timelineSpeed; if(app.timelineT > (float)dur) app.timelineT=0.0f; }
+        const auto& samples=app.run.result->samples; double t0=samples.front().epoch.tdb_seconds; double t=t0+app.timelineT;
+        auto it=std::lower_bound(samples.begin(),samples.end(),t,[](const auto& s,double v){return s.epoch.tdb_seconds<v;});
+        size_t idx=std::min<size_t>(samples.size()-1, std::max<size_t>(0,(size_t)std::distance(samples.begin(),it)));
+        // compute same frame transform as buildScene for this sample
+        astro::LowPrecisionAnalyticEphemeris eph2; FrameContext fc2; fc2.viewFrame=app.viewFrame; fc2.epochTdb=t0;
+        try{ auto es=eph2.state("Earth","Sun",astro::Epoch{t0}); fc2.earthPosHelio=es.state.position_m; auto ms=eph2.state("Moon","Earth",astro::Epoch{t0}); fc2.moonPosEarth=ms.state.position_m; }catch(...){}
+        fc2.R_eci_to_ecef = rotZ(7.2921150e-5 * t0);
+        constexpr double obliq2 = 23.43928 * 3.14159265358979323846 / 180.0;
+        Eigen::Matrix3d eclToEq2 = rotX(obliq2);
+        Eigen::Vector3d pHelio = (eclToEq2.transpose()*samples[idx].position_m) + fc2.earthPosHelio;
+        Eigen::Vector3d pF = heliocentricToFrame(pHelio, fc2);
+        // derive scale same as buildScene
+        double scale=1.0; for(const auto& sp:samples){ Eigen::Vector3d ph=(eclToEq2.transpose()*sp.position_m)+fc2.earthPosHelio; scale=std::max(scale, heliocentricToFrame(ph,fc2).norm()); }
+        std::vector<std::string> bodies={"Sun","Mercury","Venus","Earth","Moon","Mars","Jupiter","Saturn"};
+        for(const auto& b:bodies){ try{ auto st=eph2.state(b,"Sun",astro::Epoch{t0}); scale=std::max(scale, heliocentricToFrame(st.state.position_m,fc2).norm()); }catch(...){} }
+        if(fc2.viewFrame==1) scale=std::max(scale,5.2*149597870700.0); else scale=std::max(scale,7.0e6);
+        double inv=1.0/(scale*1.1);
+        Eigen::Vector3f p = (pF*inv).cast<float>();
+        GpuLine marker{{}, ImVec4(0.2f,1.0f,0.9f,1.0f), 2.5f, GL_LINES}; float ssz=0.02f;
+        pushLine(marker,p+Eigen::Vector3f(-ssz,0,0),p+Eigen::Vector3f(ssz,0,0)); pushLine(marker,p+Eigen::Vector3f(0,-ssz,0),p+Eigen::Vector3f(0,ssz,0)); pushLine(marker,p+Eigen::Vector3f(0,0,-ssz),p+Eigen::Vector3f(0,0,ssz));
+        drawLines(app.render, marker, mvp);
+    }
     glBindFramebuffer(GL_FRAMEBUFFER,0);
     ImGui::SetCursorScreenPos(ImGui::GetItemRectMin());
     ImGui::Image((ImTextureID)(intptr_t)colorTex, size, ImVec2(0,1), ImVec2(1,0));
-    // HUD overlay kept clear of edges/bars
     ImVec2 pmin = ImGui::GetItemRectMin();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddText(ImVec2(pmin.x+12, pmin.y+10), IM_COL32(200,210,220,220), "3D View: orbit/pan/zoom | XYZ markers offset for readability");
+    dl->AddText(ImVec2(pmin.x+12, pmin.y+10), IM_COL32(210,220,230,220), "3D View: L-drag orbit, wheel zoom");
+    // coordinate triad labels (screen-space hint)
     dl->AddText(ImVec2(pmin.x+12, pmin.y+28), IM_COL32(255,120,120,220), "X"); dl->AddText(ImVec2(pmin.x+28, pmin.y+28), IM_COL32(120,255,120,220), "Y"); dl->AddText(ImVec2(pmin.x+44, pmin.y+28), IM_COL32(120,170,255,220), "Z");
+    // bottom overlay bar
+    float barH=28.0f; ImVec2 b0(pmin.x+8,pmin.y+size.y-barH-8), b1(pmin.x+size.x-8,pmin.y+size.y-8);
+    dl->AddRectFilled(b0,b1,IM_COL32(10,14,22,190),6.0f);
+    ImGui::SetCursorScreenPos(ImVec2(b0.x+8,b0.y+4));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4,2));
+    ImGui::TextDisabled("Show:"); ImGui::SameLine(); ImGui::Checkbox("Orbits##showorb",&app.showPlanetOrbits); ImGui::SameLine(); ImGui::Checkbox("All Seg##showall",&app.showAllSegments);
+    ImGui::SameLine(); ImGui::TextDisabled("| View Frame:"); ImGui::SameLine(); ImGui::SetNextItemWidth(170);
+    const char* frames[]={"J2000 ECI (Earth-Centered Inertial)","Heliocentric Ecliptic (Sun-Centered)","Earth-Moon Rotating (Synodic CR3BP)","Earth-Fixed (ECEF)"};
+    ImGui::Combo("##vframe", &app.viewFrame, frames, 4);
+    ImGui::SameLine(); ImGui::TextDisabled("| Focus:"); ImGui::SameLine(); ImGui::SetNextItemWidth(130);
+    const char* focuses[]={"Auto / Spacecraft","Earth","Moon","Sun","Mars","Jupiter","Saturn"};
+    ImGui::Combo("##focus", &app.focusTarget, focuses, 7);
+    ImGui::PopStyleVar();
     ImGui::End();
 }
 
@@ -809,8 +1275,9 @@ int main(int,char**){
         ImGui_ImplOpenGL3_NewFrame(); ImGui_ImplGlfw_NewFrame(); ImGui::NewFrame();
         ImGuiViewport* vp = ImGui::GetMainViewport();
         const float menuH = drawMainMenuBar(app, window);
-        const float toolbarH = 38.0f;
+        const float toolbarH = ImGui::GetFrameHeightWithSpacing() + 10.0f;
         drawTopToolbar(app, menuH, toolbarH);
+        buildScene(app);
 
         // DockSpace host is explicitly below menu bar + toolbar to guarantee no overlap.
         ImVec2 hostPos = ImVec2(vp->Pos.x, vp->Pos.y + menuH + toolbarH);

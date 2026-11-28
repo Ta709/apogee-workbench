@@ -80,7 +80,7 @@ TEST_CASE("repository sample missions load, validate, and execute cleanly", "[wo
         if (e.is_regular_file() && e.path().extension() == ".json") files.push_back(e.path());
     }
     std::sort(files.begin(), files.end());
-    REQUIRE(files.size() >= 4);
+    REQUIRE(files.size() >= 5);
 
     for (const auto& file : files) {
         INFO("Sample: " << file.string());

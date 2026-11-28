@@ -25,6 +25,7 @@ struct BodyConstants final {
     double j3{0.0};
     double j4{0.0};
     double rotation_rate_radps{0.0};
+    double axial_tilt_rad{0.0};
     std::string source;
 };
 

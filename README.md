@@ -49,10 +49,11 @@ The `samples/` directory contains loadable JSON missions. They are **not** loade
 
 | File | Description |
 |------|-------------|
-| `samples/01_leo_j2_propagation.json` | Low Earth Orbit (~400 km altitude, ISS-like inclination context) with J2-J4 zonal gravity and atmospheric drag enabled. |
-| `samples/02_leo_to_geo_hohmann.json` | Two-impulse Hohmann transfer from a 300 km circular LEO parking orbit to geostationary altitude. |
-| `samples/03_finite_burn_orbit_raise.json` | Continuous low-thrust finite burn with Tsiolkovsky mass depletion and coast phases. |
-| `samples/04_earth_moon_cr3bp_transfer.json` | Earth-Moon synodic CR3BP trajectory segment demonstrating multi-body rotating-frame dynamics. |
+| `samples/01_leo_j2_propagation.json` | 400 km inclined LEO with J2-J4 zonal gravity and atmospheric drag enabled. |
+| `samples/02_leo_to_geo_hohmann.json` | Two-burn Hohmann transfer from LEO to GEO. |
+| `samples/03_lunar_free_return_cr3bp.json` | Earth-Moon free-return trajectory that forms a classic figure-8 loop in `Earth-Moon Rotating` frame. |
+| `samples/04_finite_burn_orbit_raise.json` | Continuous low-thrust spiral orbit raise with mass depletion. |
+| `samples/05_voyager_outer_planet_tour.json` | Multi-segment heliocentric trajectory with Earth departure, Jupiter gravity-assist impulse, and Saturn encounter leg (best viewed in `Heliocentric Ecliptic` frame with Planetary Orbits enabled). |
 
 ## Architecture Overview
 

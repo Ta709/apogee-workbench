@@ -46,20 +46,26 @@ struct JplPlanetElements final {
 
 // NASA/JPL approximate planetary elements, Table 1 (valid 1800--2050 AD).
 // Provenance and accuracy limits are recorded in ARCHITECTURE.md and THIRD_PARTY_NOTICES.md.
-constexpr std::array<JplPlanetElements, 4> jpl_elements{{
-    {"Earth", 1.00000261, 0.00000562, 0.01671123, -0.00004392,
-     -0.00001531, -0.01294668, 100.46457166, 35999.37244981,
-     102.93768193, 0.32327364, 0.0, 0.0},
-    {"Venus", 0.72333566, 0.00000390, 0.00677672, -0.00004107,
+constexpr std::array<JplPlanetElements, 8> jpl_elements{{
+    {"Mercury", 0.38709927, 0.00000037, 0.20563593, 0.00001906,
+     7.00497902, -0.00594749, 252.25032350, 149472.67411175,
+     77.45779628, 0.16047689, 48.33076593, -0.12534081},
+    {"Venus",   0.72333566, 0.00000390, 0.00677672, -0.00004107,
      3.39467605, -0.00078890, 181.97909950, 58517.81538729,
      131.60246718, 0.00268329, 76.67984255, -0.27769418},
-    {"Mars", 1.52371034, 0.00001847, 0.09339410, 0.00007882,
+    {"Earth",   1.00000261, 0.00000562, 0.01671123, -0.00004392,
+     -0.00001531, -0.01294668, 100.46457166, 35999.37244981,
+     102.93768193, 0.32327364, 0.0, 0.0},
+    {"Mars",    1.52371034, 0.00001847, 0.09339410, 0.00007882,
      1.84969142, -0.00813131, -4.55343205, 19140.30268499,
      -23.94362959, 0.44441088, 49.55953891, -0.29257343},
     {"Jupiter", 5.20288700, -0.00011607, 0.04838624, -0.00013253,
      1.30439695, -0.00183714, 34.39644051, 3034.74612775,
      14.72847983, 0.21252668, 100.47390909, 0.20469106,
-     -0.00012452, 0.06064060, -0.35635438, 38.35125000}
+     -0.00012452, 0.06064060, -0.35635438, 38.35125000},
+    {"Saturn",  9.53667594, -0.00125060, 0.05386179, -0.00050991,
+     2.48599187, 0.00193609, 49.95424423, 1222.49362201,
+     92.59887831, -0.41897216, 113.66242448, -0.28867794},
 }};
 
 Eigen::Matrix3d rotation_x(double angle) {
@@ -208,11 +214,9 @@ EphemerisState LowPrecisionAnalyticEphemeris::state(const std::string& body,
                                                       Epoch epoch) const {
     if (!std::isfinite(epoch.tdb_seconds) || epoch.tdb_seconds < min_epoch_seconds || epoch.tdb_seconds > max_epoch_seconds)
         throw EphemerisError("JPL approximate elements are supported only from 1800-01-01 through 2050-12-31 TDB");
-    if (body != "Sun" && body != "Earth" && body != "Moon" && body != "Mars" && body != "Venus" && body != "Jupiter")
-        throw EphemerisError("unsupported analytic body: " + body);
-    if (center != "Sun" && center != "Earth" && center != "Moon" && center != "Mars" &&
-        center != "Venus" && center != "Jupiter")
-        throw EphemerisError("unsupported analytic center: " + center);
+    auto supported = [](const std::string& n){ return n=="Sun"||n=="Mercury"||n=="Venus"||n=="Earth"||n=="Moon"||n=="Mars"||n=="Jupiter"||n=="Saturn"; };
+    if (!supported(body)) throw EphemerisError("unsupported analytic body: " + body);
+    if (!supported(center)) throw EphemerisError("unsupported analytic center: " + center);
     const auto body_state = heliocentric_state(body, epoch.tdb_seconds);
     const auto center_state = heliocentric_state(center, epoch.tdb_seconds);
     return {body, make_state(epoch, center, body_state.first - center_state.first,
