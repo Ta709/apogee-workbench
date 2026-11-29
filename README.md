@@ -1,5 +1,9 @@
 # Apogee Workbench
 
+<div align="center">
+  <img src="Gemini_Generated_Image_z92bh6z92bh6z92b.jpg" alt="Apogee-workbench banner Banner" width="500">
+</div>
+
 > **Independent project disclaimer:** Apogee Workbench is an independent open-source C++20 trajectory design and 3D orbital mechanics workbench inspired by NASA's Copernicus architecture. It is **not affiliated with, endorsed by, or sponsored by NASA**. NASA and Copernicus names are used only for descriptive, nominative reference.
 
 Apogee Workbench is a native spacecraft trajectory workbench built with C++20, OpenGL 4.5, Dear ImGui, and ImPlot. It uses strict SI units internally (`m`, `kg`, `s`, `rad`, `N`) and converts to display units only at the UI boundary. Mission data is persisted as JSON. The workbench starts blank by default — no demo simulation is preloaded.
